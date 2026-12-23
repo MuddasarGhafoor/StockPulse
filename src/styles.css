@@ -46,6 +46,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --bg: oklch(17.5% 0.012 258);
   --surface: oklch(21.5% 0.014 258);
   --surface-2: oklch(25.5% 0.015 258);
@@ -207,6 +208,11 @@ textarea,
   .print-root {
     display: block !important;
     position: static !important;
+  }
+  /* The full-page height is only for the preview: on paper its rounding would
+     push out an empty second sheet. */
+  .print-sheet {
+    min-height: 0 !important;
   }
   /* A page that scrolls on screen has to grow on paper, or everything after
      the first sheet is cut off. */

@@ -17,6 +17,7 @@ export function RecoveryCodeDialog({ code, onDone }: { code: string; onDone: () 
       open
       // Only the button closes it, so a stray click cannot lose the code.
       onOpenChange={() => {}}
+      hideClose
       title="Your recovery code"
       description="It lets you back in if you ever forget the owner password."
       footer={

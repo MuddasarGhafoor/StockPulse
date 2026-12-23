@@ -18,7 +18,16 @@ import {
 import { Download } from "lucide-react";
 import { api } from "@/lib/api";
 import { formatBp, formatMoney, formatMoneyShort } from "@/lib/money";
-import { cn, daysAgoISO, downloadCsv, formatDate, monthStartISO, todayISO } from "@/lib/utils";
+import type { PaymentMethod } from "@/lib/types";
+import {
+  cn,
+  daysAgoISO,
+  downloadCsv,
+  formatDate,
+  monthStartISO,
+  PAYMENT_LABELS,
+  todayISO,
+} from "@/lib/utils";
 import { perm } from "@/lib/permissions";
 import {
   Button,
@@ -295,7 +304,7 @@ function SalesReport({
         <div className="divide-y divide-[var(--border)]">
           {data.by_payment_method.map(([method, count, amount]) => (
             <div key={method} className="flex items-center justify-between px-4 py-2.5 text-[13px]">
-              <span className="capitalize">{method}</span>
+              <span>{PAYMENT_LABELS[method as PaymentMethod] ?? method}</span>
               <span className="text-[var(--text-muted)]">{count} sales</span>
               <span className="tnum font-semibold">{formatMoney(amount, { symbol })}</span>
             </div>

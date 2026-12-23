@@ -134,12 +134,12 @@ function A4Invoice({ sale, settings }: { sale: SaleDetail; settings: ShopSetting
                 <td style={{ fontWeight: 700, textAlign: "right" }}>{sale.invoice_no}</td>
               </tr>
               <tr>
-                <td style={{ color: "#555" }}>Date</td>
+                <td style={{ color: "#555", paddingRight: "4mm" }}>Date</td>
                 <td style={{ textAlign: "right" }}>{formatDate(sale.sale_date)}</td>
               </tr>
               {sale.sold_by && (
                 <tr>
-                  <td style={{ color: "#555" }}>Served by</td>
+                  <td style={{ color: "#555", paddingRight: "4mm" }}>Served by</td>
                   <td style={{ textAlign: "right" }}>{sale.sold_by}</td>
                 </tr>
               )}

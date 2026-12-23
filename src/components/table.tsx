@@ -37,7 +37,7 @@ export function DataTable<T>({
   }
 
   return (
-    <div className="relative w-full overflow-x-auto">
+    <div className="relative w-full overflow-x-auto first:rounded-t-xl">
       {loading && (
         <div className="absolute inset-0 z-10 flex items-center justify-center bg-[var(--surface)]/70">
           <Spinner className="h-5 w-5" />

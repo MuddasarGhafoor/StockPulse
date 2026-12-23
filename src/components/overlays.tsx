@@ -12,11 +12,13 @@ export function Dialog({
   children,
   footer,
   size = "md",
+  hideClose = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: string;
+  hideClose?: boolean;
   children: React.ReactNode;
   footer?: React.ReactNode;
   size?: "sm" | "md" | "lg" | "xl" | "full";
@@ -50,11 +52,13 @@ export function Dialog({
                 </DialogPrimitive.Description>
               )}
             </div>
-            <DialogPrimitive.Close asChild>
-              <Button variant="ghost" size="iconSm" aria-label="Close">
-                <X className="h-4 w-4" />
-              </Button>
-            </DialogPrimitive.Close>
+            {!hideClose && (
+              <DialogPrimitive.Close asChild>
+                <Button variant="ghost" size="iconSm" aria-label="Close">
+                  <X className="h-4 w-4" />
+                </Button>
+              </DialogPrimitive.Close>
+            )}
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
