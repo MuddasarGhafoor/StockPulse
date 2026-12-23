@@ -13,7 +13,7 @@ use crate::with_db;
 
 const PAYMENT_METHODS: &[&str] = &["cash", "bank", "jazzcash", "easypaisa"];
 
-fn check_method(method: &str) -> AppResult<()> {
+pub(super) fn check_method(method: &str) -> AppResult<()> {
     if PAYMENT_METHODS.contains(&method) {
         Ok(())
     } else {

@@ -19,6 +19,9 @@ pub enum AppError {
     #[error("Choose your own password before you continue.")]
     PasswordChangeRequired,
 
+    #[error("StockPulse is locked. Enter your password to continue.")]
+    Locked,
+
     #[error("Your account does not have permission to do this.")]
     Forbidden,
 
@@ -27,6 +30,12 @@ pub enum AppError {
 
     #[error("The database is locked. Enter the correct password to unlock it.")]
     DatabaseLocked,
+
+    #[error(
+        "The database is encrypted but its key is missing from this computer. \
+         Restore from a password-protected backup to recover your data."
+    )]
+    KeyMissing,
 
     #[error("database error: {0}")]
     Database(#[from] rusqlite::Error),
@@ -46,9 +55,11 @@ impl AppError {
             AppError::Conflict(_) => "CONFLICT",
             AppError::NotAuthenticated => "NOT_AUTHENTICATED",
             AppError::PasswordChangeRequired => "PASSWORD_CHANGE_REQUIRED",
+            AppError::Locked => "LOCKED",
             AppError::Forbidden => "FORBIDDEN",
             AppError::BadCredentials => "BAD_CREDENTIALS",
             AppError::DatabaseLocked => "DB_LOCKED",
+            AppError::KeyMissing => "DB_KEY_MISSING",
             AppError::Database(_) => "DATABASE",
             AppError::Keyring(_) => "KEYRING",
             AppError::Internal(_) => "INTERNAL",

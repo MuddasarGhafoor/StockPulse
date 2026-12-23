@@ -114,6 +114,16 @@ export default function SaleDetailPage() {
                   {item.warranty_until && (
                     <p className="mt-0.5 text-[11px] text-[var(--text-subtle)]">
                       Warranty until {formatDate(item.warranty_until)} ({item.warranty_days} days)
+                      {!item.is_returned && sale.status !== "voided" && can(perm.RETURNS_PROCESS) && (
+                        <button
+                          className="ml-2 text-[var(--accent)] hover:underline"
+                          onClick={() =>
+                            navigate(`/warranty?code=${encodeURIComponent(item.sku ?? "")}`)
+                          }
+                        >
+                          Start claim
+                        </button>
+                      )}
                     </p>
                   )}
                 </div>

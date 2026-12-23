@@ -9,6 +9,7 @@ import {
   ClipboardList,
   FileText,
   LayoutDashboard,
+  LockKeyhole,
   LogOut,
   Moon,
   Package,
@@ -16,17 +17,20 @@ import {
   RotateCcw,
   Search,
   Settings as SettingsIcon,
+  ShieldCheck,
   ShoppingCart,
   Sun,
   Users,
+  Wallet,
   Wrench,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn, initials } from "@/lib/utils";
 import { perm } from "@/lib/permissions";
 import { Button, Tooltip } from "@/components/ui";
-import { useSession, useSettings, useTheme } from "./providers";
+import { useInvalidate, useSession, useSettings, useTheme } from "./providers";
 import { CommandPalette } from "./CommandPalette";
+import { useLock } from "./LockScreen";
 
 interface NavItem {
   to: string;
@@ -43,12 +47,14 @@ const NAV_MAIN: NavItem[] = [
   { to: "/inventory", label: "Inventory", icon: Package, permission: perm.INVENTORY_VIEW },
   { to: "/sales", label: "Sales", icon: Receipt },
   { to: "/returns", label: "Returns", icon: RotateCcw, permission: perm.RETURNS_PROCESS },
+  { to: "/warranty", label: "Warranty", icon: ShieldCheck, permission: perm.RETURNS_PROCESS },
   { to: "/damages", label: "Damages", icon: AlertTriangle, permission: perm.DAMAGES_MANAGE },
 ];
 
 const NAV_MONEY: NavItem[] = [
   { to: "/expenses", label: "Expenses", icon: BadgeIndianRupee, permission: perm.EXPENSES_MANAGE },
   { to: "/bills", label: "Bills", icon: FileText, permission: perm.BILLS_MANAGE },
+  { to: "/cash", label: "Cash closing", icon: Wallet, permission: perm.CASH_CLOSE },
   { to: "/reports", label: "Reports", icon: ClipboardList, permission: perm.REPORTS_VIEW },
 ];
 
@@ -69,6 +75,8 @@ export function AppShell() {
   const { data: settings } = useSettings();
   const { mode, setMode, resolved } = useTheme();
   const navigate = useNavigate();
+  const invalidate = useInvalidate();
+  const lock = useLock();
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [menuOpen, setMenuOpen] = React.useState(false);
 
@@ -84,11 +92,30 @@ export function AppShell() {
   });
   const unread = notifications?.length ?? 0;
 
+  // The app checks its own alerts and backup while it is open, so nobody has
+  // to remember to.
+  const userId = session?.user_id;
+  React.useEffect(() => {
+    if (!userId) return;
+    const check = () => {
+      Promise.allSettled([api.runAutoBackup(false), api.refreshNotifications()]).then(() =>
+        invalidate("notifications", "auto-backup"),
+      );
+    };
+    check();
+    const timer = window.setInterval(check, 60 * 60_000);
+    return () => window.clearInterval(timer);
+  }, [userId, invalidate]);
+
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen(true);
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        void lock();
       }
       // F1..F3 jump straight to the screens used all day at a counter.
       if (e.key === "F1") {
@@ -106,7 +133,7 @@ export function AppShell() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate]);
+  }, [navigate, lock]);
 
   const logout = async () => {
     await api.logout();
@@ -209,6 +236,16 @@ export function AppShell() {
                     className="flex w-full items-center gap-2 px-3 py-2 text-[13px] text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
                   >
                     <SettingsIcon className="h-3.5 w-3.5" /> My account
+                  </button>
+                  <button
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void lock();
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-[13px] text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
+                  >
+                    <LockKeyhole className="h-3.5 w-3.5" /> Lock
+                    <kbd className="ml-auto font-mono text-[10px]">Ctrl L</kbd>
                   </button>
                   <button
                     onClick={logout}

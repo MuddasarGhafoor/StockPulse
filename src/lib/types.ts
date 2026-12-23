@@ -34,6 +34,8 @@ export interface Session {
   role: Role;
   permissions: string[];
   must_change_password: boolean;
+  /** The screen is locked until the password is entered again. */
+  locked: boolean;
 }
 
 export interface AppStatus {
@@ -71,6 +73,8 @@ export interface ShopSettings {
   employees_enabled: boolean;
   low_stock_threshold: number;
   aging_days: number;
+  /** 0 means the screen never locks by itself. */
+  auto_lock_minutes: number;
   theme: string;
   accent: string;
 }
@@ -146,6 +150,8 @@ export interface UnitDetail extends UnitRow {
 export interface UnitInput {
   serial_no: string | null;
   brand_id: number;
+  /** Used instead of `brand_id` when adding from a file. */
+  brand_name?: string;
   series: string;
   model_name: string | null;
   cpu: string | null;
@@ -200,6 +206,7 @@ export interface BatchRow {
 }
 
 export interface UnitFilter {
+  ids?: number[];
   search?: string | null;
   statuses?: UnitStatus[];
   brand_ids?: number[];
@@ -493,6 +500,109 @@ export interface ProfitRow {
   cost_paisa: number;
   profit_paisa: number;
   margin_bp: number;
+}
+
+export type ClaimStatus = "received" | "repairing" | "ready" | "closed";
+export type ClaimOutcome = "repaired" | "rejected" | "returned";
+
+/** A sold laptop, found for a warranty claim. */
+export interface SoldItem {
+  sale_item_id: number;
+  sale_id: number;
+  description: string;
+  sku: string | null;
+  serial_no: string | null;
+  invoice_no: string;
+  sale_date: string;
+  customer_name: string | null;
+  customer_phone: string | null;
+  warranty_until: string | null;
+  in_warranty: boolean;
+  is_returned: boolean;
+  open_claim_no: string | null;
+}
+
+export interface WarrantyClaim {
+  id: number;
+  claim_no: string;
+  claim_date: string;
+  sale_id: number;
+  invoice_no: string;
+  description: string;
+  sku: string | null;
+  serial_no: string | null;
+  customer_name: string | null;
+  customer_phone: string | null;
+  problem: string;
+  /** On the day of the claim. */
+  in_warranty: boolean;
+  status: ClaimStatus;
+  outcome: ClaimOutcome | null;
+  cost_paisa: number;
+  notes: string | null;
+  closed_date: string | null;
+  created_by: string | null;
+}
+
+export interface CashClosing {
+  id: number;
+  closing_date: string;
+  opening_paisa: number;
+  sales_paisa: number;
+  refunds_paisa: number;
+  expenses_paisa: number;
+  added_paisa: number;
+  taken_out_paisa: number;
+  expected_paisa: number;
+  counted_paisa: number;
+  /** Counted minus expected: negative means cash is missing. */
+  difference_paisa: number;
+  notes: string | null;
+  closed_by: string | null;
+  created_at: string;
+}
+
+export interface CashDay {
+  date: string;
+  moves: {
+    sales_paisa: number;
+    sale_count: number;
+    refunds_paisa: number;
+    refund_count: number;
+    exchange_paisa: number;
+    expenses_paisa: number;
+    expense_count: number;
+  };
+  suggested_opening_paisa: number;
+  last_closed_date: string | null;
+  closing: CashClosing | null;
+  changed_since_closing: boolean;
+}
+
+export interface CloseDayInput {
+  date: string;
+  opening_paisa: number;
+  added_paisa: number;
+  taken_out_paisa: number;
+  counted_paisa: number;
+  notes: string | null;
+}
+
+export interface AutoBackup {
+  enabled: boolean;
+  folder: string | null;
+  keep: number;
+  has_password: boolean;
+  last_run: string | null;
+  last_error: string | null;
+}
+
+export interface AutoBackupInput {
+  enabled: boolean;
+  folder: string | null;
+  /** Null keeps the saved password. */
+  password: string | null;
+  keep: number;
 }
 
 export interface InventoryReport {

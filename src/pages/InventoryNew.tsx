@@ -223,7 +223,13 @@ export default function InventoryNewPage() {
       );
     },
     onSuccess: (result) => {
-      toast.success(`${result.created} laptop${result.created === 1 ? "" : "s"} added to stock.`);
+      toast.success(`${result.created} laptop${result.created === 1 ? "" : "s"} added to stock.`, {
+        duration: 12_000,
+        action: {
+          label: "Print labels",
+          onClick: () => navigate(`/print/labels?ids=${result.ids.join(",")}`),
+        },
+      });
       invalidate("units", "dashboard", "brands", "batches");
       navigate("/inventory");
     },

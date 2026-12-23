@@ -20,6 +20,7 @@ export const perm = {
   BACKUP_MANAGE: "backup.manage",
   AUDIT_VIEW: "audit.view",
   SALES_VOID: "sales.void",
+  CASH_CLOSE: "cash.close",
 } as const;
 
 /** Grouped for the per-employee permission editor. */
@@ -48,8 +49,8 @@ export const PERMISSION_GROUPS: {
       },
       {
         key: perm.RETURNS_PROCESS,
-        label: "Process returns",
-        description: "Take items back and issue refunds.",
+        label: "Process returns and warranty",
+        description: "Take items back, issue refunds and handle warranty claims.",
       },
     ],
   },
@@ -87,6 +88,11 @@ export const PERMISSION_GROUPS: {
   {
     group: "Money and reports",
     items: [
+      {
+        key: perm.CASH_CLOSE,
+        label: "Close the cash drawer",
+        description: "Count the cash at the end of the day.",
+      },
       { key: perm.EXPENSES_MANAGE, label: "Manage expenses", description: "Record shop spending." },
       { key: perm.BILLS_MANAGE, label: "Manage bills", description: "Track and pay shop bills." },
       {

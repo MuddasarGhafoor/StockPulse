@@ -4,6 +4,7 @@ use rusqlite::{params, params_from_iter, OptionalExtension, ToSql};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use super::inventory::{build_title, TitleParts};
 use super::{audit, clean, like_pattern, paging, push_notification, setup::ensure_db_open, Page};
 use crate::db::{now_iso, today_iso};
 use crate::error::{AppError, AppResult};
@@ -151,51 +152,81 @@ pub fn create_sale_impl(state: &AppState, input: SaleInput) -> AppResult<SaleRec
         let mut cost_total: Paisa = 0;
 
         for item in &input.items {
-            let row: Option<(String, Option<String>, String, String, Paisa, Paisa, Paisa, i64, String, Paisa)> = tx
+            struct Stock {
+                sku: String,
+                serial: Option<String>,
+                name: String,
+                title: String,
+                cost: Paisa,
+                min_price: Paisa,
+                listed: Paisa,
+                warranty_days: i64,
+                status: String,
+            }
+            let row = tx
                 .query_row(
                     "SELECT u.sku, u.serial_no, b.name, u.series, u.cost_paisa, u.extra_cost_paisa,
-                            u.min_price_paisa, u.warranty_days, u.status, u.price_paisa
+                            u.min_price_paisa, u.warranty_days, u.status, u.price_paisa,
+                            u.cpu, u.cpu_gen, u.ram_gb, u.storage_gb, u.storage_type
                      FROM laptop_units u JOIN brands b ON b.id = u.brand_id
                      WHERE u.id = ?1",
                     params![item.unit_id],
                     |r| {
-                        Ok((
-                            r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?,
-                            r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?,
-                        ))
+                        let (brand, series): (String, String) = (r.get(2)?, r.get(3)?);
+                        let cpu: Option<String> = r.get(10)?;
+                        let cpu_gen: Option<String> = r.get(11)?;
+                        let storage_type: Option<String> = r.get(14)?;
+                        Ok(Stock {
+                            sku: r.get(0)?,
+                            serial: r.get(1)?,
+                            name: format!("{brand} {series}"),
+                            title: build_title(&TitleParts {
+                                brand: &brand,
+                                series: &series,
+                                cpu: cpu.as_deref(),
+                                cpu_gen: cpu_gen.as_deref(),
+                                ram_gb: r.get(12)?,
+                                storage_gb: r.get(13)?,
+                                storage_type: storage_type.as_deref(),
+                            }),
+                            cost: r.get::<_, Paisa>(4)? + r.get::<_, Paisa>(5)?,
+                            min_price: r.get(6)?,
+                            warranty_days: r.get(7)?,
+                            status: r.get(8)?,
+                            listed: r.get(9)?,
+                        })
                     },
                 )
                 .optional()?;
 
-            let (
-                sku, serial, brand, series, cost, extra_cost, min_price, warranty_days, status, listed,
-            ) = crate::db::require_found(row, "Laptop")?;
+            let unit = crate::db::require_found(row, "Laptop")?;
 
-            if status != "in_stock" {
+            if unit.status != "in_stock" {
                 return Err(AppError::conflict(format!(
-                    "{sku} ({brand} {series}) is not available for sale - its status is \"{status}\"."
+                    "{} ({}) is not available for sale - its status is \"{}\".",
+                    unit.sku, unit.name, unit.status
                 )));
             }
 
             // Typing a lower price is a discount too, whatever box it is in.
             let charged = item.unit_price_paisa - item.discount_paisa;
-            if charged < listed && !may_discount {
+            if charged < unit.listed && !may_discount {
                 return Err(no_discount());
             }
 
             subtotal += charged;
-            cost_total += cost + extra_cost;
+            cost_total += unit.cost;
             resolved.push(Resolved {
                 unit_id: item.unit_id,
-                description: format!("{brand} {series}"),
-                sku,
-                serial,
+                description: unit.title,
+                sku: unit.sku,
+                serial: unit.serial,
                 price: item.unit_price_paisa,
                 discount: item.discount_paisa,
                 line_total: charged,
-                cost: cost + extra_cost,
-                min_price,
-                warranty_days,
+                cost: unit.cost,
+                min_price: unit.min_price,
+                warranty_days: unit.warranty_days,
             });
         }
 
@@ -653,6 +684,10 @@ pub fn get_sale_impl(state: &AppState, id: i64) -> AppResult<SaleDetail> {
 /// Cancel a sale outright and put every laptop back in stock.
 #[tauri::command]
 pub fn void_sale(state: State<'_, AppState>, id: i64, reason: String) -> AppResult<()> {
+    void_sale_impl(&state, id, reason)
+}
+
+pub fn void_sale_impl(state: &AppState, id: i64, reason: String) -> AppResult<()> {
     let session = state.current_session()?;
     session.require(perm::SALES_VOID)?;
     let reason = reason.trim().to_string();
@@ -661,18 +696,25 @@ pub fn void_sale(state: State<'_, AppState>, id: i64, reason: String) -> AppResu
     }
 
     with_db!(state, |conn| {
-        let status: Option<String> = conn
-            .query_row("SELECT status FROM sales WHERE id = ?1", params![id], |r| {
-                r.get(0)
-            })
+        let row: Option<(String, String, String)> = conn
+            .query_row(
+                "SELECT status, sale_date, payment_method FROM sales WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
             .optional()?;
-        let status = crate::db::require_found(status, "Sale")?;
+        let (status, sale_date, method) = crate::db::require_found(row, "Sale")?;
         if status == "voided" {
             return Err(AppError::conflict("This sale is already voided."));
         }
         if status != "completed" {
             return Err(AppError::conflict(
                 "This sale has returns against it. Void is only possible before any return.",
+            ));
+        }
+        if method == "cash" && super::cash::is_day_closed(conn, &sale_date)? {
+            return Err(AppError::conflict(
+                "The cash of that day is already counted and closed. Record a return instead.",
             ));
         }
 

@@ -3,7 +3,7 @@
 //! Every physical laptop is its own row. Bulk entry inserts many rows that
 //! share a template, but each row remains independently editable afterwards.
 
-use rusqlite::{params, params_from_iter, OptionalExtension, ToSql};
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension, ToSql};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -21,6 +21,8 @@ use crate::with_db;
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct UnitFilter {
+    /// Only these laptops, used for printing labels.
+    pub ids: Vec<i64>,
     pub search: Option<String>,
     pub statuses: Vec<String>,
     pub brand_ids: Vec<i64>,
@@ -67,6 +69,9 @@ pub struct UnitRow {
 pub struct UnitInput {
     pub serial_no: Option<String>,
     pub brand_id: i64,
+    /// Used instead of `brand_id` when adding from a file. A brand that does
+    /// not exist yet is created.
+    pub brand_name: Option<String>,
     pub series: String,
     pub model_name: Option<String>,
     pub cpu: Option<String>,
@@ -106,6 +111,7 @@ impl Default for UnitInput {
         Self {
             serial_no: None,
             brand_id: 0,
+            brand_name: None,
             series: String::new(),
             model_name: None,
             cpu: None,
@@ -162,7 +168,8 @@ const VALID_CONDITIONS: &[&str] = &[
 ];
 
 fn validate_unit(input: &UnitInput) -> AppResult<()> {
-    if input.brand_id <= 0 {
+    let named = input.brand_name.as_ref().is_some_and(|n| !n.trim().is_empty());
+    if input.brand_id <= 0 && !named {
         return Err(AppError::validation("Choose a brand for every laptop."));
     }
     if input.series.trim().is_empty() {
@@ -199,26 +206,66 @@ fn validate_unit(input: &UnitInput) -> AppResult<()> {
     Ok(())
 }
 
-/// Human-readable one-line description, used on invoices and in search results.
-fn build_title(
-    brand: &str,
-    series: &str,
-    cpu: Option<&str>,
-    ram: Option<i64>,
-    storage: Option<i64>,
-    storage_type: Option<&str>,
-) -> String {
-    let mut parts = vec![format!("{brand} {series}")];
-    if let Some(c) = cpu.filter(|c| !c.trim().is_empty()) {
-        parts.push(c.to_string());
+/// Find a brand by name, whatever its capitals, or add it.
+fn brand_by_name(conn: &Connection, name: &str) -> AppResult<i64> {
+    let found: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM brands WHERE name = ?1 COLLATE NOCASE",
+            params![name],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match found {
+        Some(id) => Ok(id),
+        None => {
+            conn.execute("INSERT INTO brands (name) VALUES (?1)", params![name])?;
+            Ok(conn.last_insert_rowid())
+        }
     }
-    if let Some(r) = ram {
-        parts.push(format!("{r}GB RAM"));
+}
+
+/// The parts of a laptop that make up its one-line name.
+pub struct TitleParts<'a> {
+    pub brand: &'a str,
+    pub series: &'a str,
+    pub cpu: Option<&'a str>,
+    pub cpu_gen: Option<&'a str>,
+    pub ram_gb: Option<i64>,
+    pub storage_gb: Option<i64>,
+    pub storage_type: Option<&'a str>,
+}
+
+/// Human-readable one-line description, used on invoices and in search
+/// results: "HP ProBook 450 G8 / Intel Core i5 11th Gen / 8GB RAM / 512GB SSD".
+pub fn build_title(unit: &TitleParts) -> String {
+    let filled = |text: Option<&str>| text.map(str::trim).filter(|t| !t.is_empty()).map(String::from);
+    let size = |gb: i64| {
+        if gb >= 1024 && gb % 1024 == 0 {
+            format!("{}TB", gb / 1024)
+        } else {
+            format!("{gb}GB")
+        }
+    };
+
+    let mut parts = vec![format!("{} {}", unit.brand, unit.series)];
+    if let Some(cpu) = filled(unit.cpu) {
+        // "11th" reads better as "11th Gen"; a name like "Apple M1" already
+        // says its generation.
+        match filled(unit.cpu_gen) {
+            Some(gen) if !cpu.to_lowercase().contains(&gen.to_lowercase()) => {
+                let ordinal = ["st", "nd", "rd", "th"].iter().any(|end| gen.ends_with(end));
+                parts.push(format!("{cpu} {gen}{}", if ordinal { " Gen" } else { "" }));
+            }
+            _ => parts.push(cpu),
+        }
     }
-    if let Some(s) = storage {
-        match storage_type {
-            Some(t) if !t.trim().is_empty() => parts.push(format!("{s}GB {t}")),
-            _ => parts.push(format!("{s}GB")),
+    if let Some(ram) = unit.ram_gb {
+        parts.push(format!("{} RAM", size(ram)));
+    }
+    if let Some(storage) = unit.storage_gb {
+        match filled(unit.storage_type) {
+            Some(kind) => parts.push(format!("{} {kind}", size(storage))),
+            None => parts.push(size(storage)),
         }
     }
     parts.join(" / ")
@@ -235,6 +282,7 @@ fn unit_row(r: &rusqlite::Row<'_>, show_cost: bool) -> rusqlite::Result<UnitRow>
     let brand: String = r.get(4)?;
     let series: String = r.get(5)?;
     let cpu: Option<String> = r.get(7)?;
+    let cpu_gen: Option<String> = r.get(8)?;
     let ram: Option<i64> = r.get(9)?;
     let storage: Option<i64> = r.get(10)?;
     let storage_type: Option<String> = r.get(11)?;
@@ -243,19 +291,20 @@ fn unit_row(r: &rusqlite::Row<'_>, show_cost: bool) -> rusqlite::Result<UnitRow>
         sku: r.get(1)?,
         serial_no: r.get(2)?,
         brand_id: r.get(3)?,
-        title: build_title(
-            &brand,
-            &series,
-            cpu.as_deref(),
-            ram,
-            storage,
-            storage_type.as_deref(),
-        ),
+        title: build_title(&TitleParts {
+            brand: &brand,
+            series: &series,
+            cpu: cpu.as_deref(),
+            cpu_gen: cpu_gen.as_deref(),
+            ram_gb: ram,
+            storage_gb: storage,
+            storage_type: storage_type.as_deref(),
+        }),
         brand,
         series,
         model_name: r.get(6)?,
         cpu,
-        cpu_gen: r.get(8)?,
+        cpu_gen,
         ram_gb: ram,
         storage_gb: storage,
         storage_type,
@@ -310,6 +359,13 @@ pub fn list_units_impl(state: &AppState, filter: UnitFilter) -> AppResult<Page<U
         where_parts.push(format!("u.status IN ({holes})"));
         for s in &filter.statuses {
             args.push(Box::new(s.clone()));
+        }
+    }
+    if !filter.ids.is_empty() {
+        let holes = vec!["?"; filter.ids.len()].join(",");
+        where_parts.push(format!("u.id IN ({holes})"));
+        for id in &filter.ids {
+            args.push(Box::new(*id));
         }
     }
     if !filter.brand_ids.is_empty() {
@@ -521,6 +577,7 @@ pub struct BulkResult {
     pub created: i64,
     pub batch_id: Option<i64>,
     pub batch_ref: Option<String>,
+    pub ids: Vec<i64>,
     pub skus: Vec<String>,
 }
 
@@ -547,9 +604,9 @@ pub fn create_units_bulk_impl(
     if units.is_empty() {
         return Err(AppError::validation("Add at least one laptop."));
     }
-    if units.len() > 500 {
+    if units.len() > 2000 {
         return Err(AppError::validation(
-            "Add at most 500 laptops at a time.",
+            "Add at most 2000 laptops at a time.",
         ));
     }
     for unit in &units {
@@ -627,9 +684,22 @@ pub fn create_units_bulk_impl(
             .unwrap_or_else(crate::db::today_iso);
         let supplier = batch.as_ref().and_then(|b| clean(b.supplier_name.clone()));
 
+        let mut new_brands: std::collections::HashMap<String, i64> = Default::default();
+        let mut ids = Vec::with_capacity(units.len());
         let mut skus = Vec::with_capacity(units.len());
         for unit in &units {
             let sku = super::next_document_number(&tx, "sku_prefix", "sku_next_number")?;
+            let brand_id = match clean(unit.brand_name.clone()) {
+                Some(name) if unit.brand_id <= 0 => match new_brands.get(&name.to_lowercase()) {
+                    Some(id) => *id,
+                    None => {
+                        let id = brand_by_name(&tx, &name)?;
+                        new_brands.insert(name.to_lowercase(), id);
+                        id
+                    }
+                },
+                _ => unit.brand_id,
+            };
 
             tx.execute(
                 "INSERT INTO laptop_units (
@@ -654,7 +724,7 @@ pub fn create_units_bulk_impl(
                 params![
                     sku,
                     clean(unit.serial_no.clone()),
-                    unit.brand_id,
+                    brand_id,
                     unit.series.trim(),
                     clean(unit.model_name.clone()),
                     clean(unit.cpu.clone()),
@@ -700,6 +770,7 @@ pub fn create_units_bulk_impl(
                     "One of these serial numbers is already recorded in stock.",
                 )
             })?;
+            ids.push(tx.last_insert_rowid());
             skus.push(sku);
         }
 
@@ -718,6 +789,7 @@ pub fn create_units_bulk_impl(
             created: units.len() as i64,
             batch_id,
             batch_ref,
+            ids,
             skus,
         })
     })
@@ -1159,4 +1231,30 @@ pub fn inventory_filters(state: State<'_, AppState>) -> AppResult<FilterOptions>
             price_max,
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{build_title, TitleParts};
+
+    #[test]
+    fn titles_read_naturally() {
+        let mut unit = TitleParts {
+            brand: "HP",
+            series: "ProBook 450 G8",
+            cpu: Some("Intel Core i5"),
+            cpu_gen: Some("11th"),
+            ram_gb: Some(8),
+            storage_gb: Some(1024),
+            storage_type: Some("NVMe SSD"),
+        };
+        assert_eq!(
+            build_title(&unit),
+            "HP ProBook 450 G8 / Intel Core i5 11th Gen / 8GB RAM / 1TB NVMe SSD"
+        );
+        (unit.cpu, unit.cpu_gen, unit.storage_type) = (Some("Apple M1"), Some("M1"), Some(" "));
+        assert_eq!(build_title(&unit), "HP ProBook 450 G8 / Apple M1 / 8GB RAM / 1TB");
+        (unit.cpu, unit.ram_gb, unit.storage_gb) = (None, None, None);
+        assert_eq!(build_title(&unit), "HP ProBook 450 G8");
+    }
 }

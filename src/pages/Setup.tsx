@@ -1,9 +1,11 @@
 import * as React from "react";
-import { ArrowLeft, ArrowRight, Check, Store, User, Users } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Store, Upload, User, Users } from "lucide-react";
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Button, Card, Field, Input, Switch } from "@/components/ui";
+import { RecoveryCodeDialog } from "@/components/RecoveryCodeDialog";
+import { RestoreDialog } from "@/components/RestoreDialog";
 import { useSession } from "@/app/providers";
 
 const STEPS = [
@@ -15,6 +17,8 @@ const STEPS = [
 export default function SetupPage() {
   const { refresh } = useSession();
   const [step, setStep] = React.useState(0);
+  const [restoring, setRestoring] = React.useState(false);
+  const [code, setCode] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
   const [errors, setErrors] = React.useState<Record<string, string>>({});
 
@@ -77,7 +81,11 @@ export default function SetupPage() {
         employees_enabled: form.employees_enabled,
       });
       toast.success("Your shop is ready.");
-      await refresh();
+      // The shop exists now, so a missing code must not hold anything up. It
+      // can be made later from the account page.
+      const recovery = await api.createRecoveryCode(form.owner_password).catch(() => null);
+      if (recovery) setCode(recovery);
+      else await refresh();
     } catch (err) {
       const message = err instanceof ApiError ? err.message : "Setup failed.";
       toast.error(message);
@@ -263,7 +271,17 @@ export default function SetupPage() {
             )}
           </div>
         </Card>
+
+        {step === 0 && (
+          <div className="mt-4 text-center">
+            <Button variant="ghost" size="sm" onClick={() => setRestoring(true)}>
+              <Upload className="h-3.5 w-3.5" /> Moving from another computer? Restore a backup
+            </Button>
+          </div>
+        )}
       </div>
+      {code && <RecoveryCodeDialog code={code} onDone={() => void refresh()} />}
+      {restoring && <RestoreDialog firstRun onClose={() => setRestoring(false)} />}
     </div>
   );
 }

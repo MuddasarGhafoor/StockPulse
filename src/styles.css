@@ -208,4 +208,13 @@ textarea,
     display: block !important;
     position: static !important;
   }
+  /* A page that scrolls on screen has to grow on paper, or everything after
+     the first sheet is cut off. */
+  html,
+  body,
+  #root,
+  .print-page {
+    height: auto !important;
+    overflow: visible !important;
+  }
 }

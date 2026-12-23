@@ -122,12 +122,12 @@ fn write_backup(conn: &Connection, dest: &Path, password: &str) -> AppResult<()>
     Ok(())
 }
 
-/// Prove a freshly written backup opens with its password and holds the shop.
-fn check_backup(path: &Path, password: &str) -> AppResult<()> {
+/// Prove a backup opens with its password, is undamaged and holds a shop.
+pub fn check_backup(path: &Path, password: &str) -> AppResult<()> {
     let (backup, _) = open_backup(path, password)?;
     let healthy: String = backup.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
     if healthy != "ok" {
-        return Err(AppError::internal("The backup could not be verified."));
+        return Err(AppError::validation("The backup file is damaged."));
     }
     Ok(())
 }

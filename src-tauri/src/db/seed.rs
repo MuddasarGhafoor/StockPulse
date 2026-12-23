@@ -406,6 +406,7 @@ pub fn wipe_all_data(conn: &mut Connection) -> AppResult<()> {
     let tx = conn.transaction()?;
     // Children before parents - foreign keys are enforced.
     for table in [
+        "warranty_claims",
         "return_items",
         "sale_returns",
         "sale_items",
@@ -417,13 +418,14 @@ pub fn wipe_all_data(conn: &mut Connection) -> AppResult<()> {
         "expenses",
         "bills",
         "maintenance_tasks",
+        "cash_closings",
         "notifications",
     ] {
         tx.execute(&format!("DELETE FROM {table}"), [])?;
     }
     tx.execute(
         "UPDATE shop_settings SET invoice_next_number = 1, return_next_number = 1,
-            sku_next_number = 1, batch_next_number = 1 WHERE id = 1",
+            sku_next_number = 1, batch_next_number = 1, claim_next_number = 1 WHERE id = 1",
         [],
     )?;
     tx.commit()?;

@@ -35,7 +35,8 @@ import {
   Switch,
   Textarea,
 } from "@/components/ui";
-import { ConfirmDialog, Dialog, PromptDialog } from "@/components/overlays";
+import { ConfirmDialog, PromptDialog } from "@/components/overlays";
+import { RestoreDialog } from "@/components/RestoreDialog";
 import { Column, DataTable, Pagination } from "@/components/table";
 import { ACCENTS, useInvalidate, useSession, useTheme, type Accent } from "@/app/providers";
 
@@ -256,6 +257,28 @@ function ShopTab({ form, set }: { form: ShopSettings; set: Setter }) {
               </Field>
             </div>
           )}
+        </div>
+      </Card>
+
+      <Card>
+        <CardHeader
+          title="Screen lock"
+          subtitle="Hides the app when nobody uses it. The open sale stays as it is."
+        />
+        <div className="p-4">
+          <Field label="Lock after" className="w-56">
+            <Select
+              value={form.auto_lock_minutes}
+              onChange={(e) => set("auto_lock_minutes", Number(e.target.value))}
+            >
+              <option value={0}>Never</option>
+              {[1, 2, 5, 10, 15, 30, 60].map((minutes) => (
+                <option key={minutes} value={minutes}>
+                  {minutes} minute{minutes === 1 ? "" : "s"}
+                </option>
+              ))}
+            </Select>
+          </Field>
         </div>
       </Card>
 
@@ -593,6 +616,8 @@ function DataTab() {
         </div>
       </Card>
 
+      {can(perm.BACKUP_MANAGE) && <AutoBackupCard />}
+
       <Card>
         <CardHeader
           title="Demo data"
@@ -635,70 +660,124 @@ function DataTab() {
   );
 }
 
-function RestoreDialog({ onClose }: { onClose: () => void }) {
-  const { refresh } = useSession();
-  const [path, setPath] = React.useState("");
-  const [password, setPassword] = React.useState("");
+function AutoBackupCard() {
+  const invalidate = useInvalidate();
+  const { data } = useQuery({ queryKey: ["auto-backup"], queryFn: api.getAutoBackup });
+  const [draft, setDraft] = React.useState<{
+    enabled: boolean;
+    folder: string;
+    password: string;
+    keep: string;
+  } | null>(null);
 
-  const restore = useMutation({
-    mutationFn: () => api.restoreBackup(path, password),
-    onSuccess: async () => {
-      toast.success("Backup restored. Please sign in again.");
-      await refresh();
-      onClose();
+  React.useEffect(() => {
+    if (data) {
+      setDraft((prev) =>
+        prev ?? {
+          enabled: data.enabled,
+          folder: data.folder ?? "",
+          password: "",
+          keep: String(data.keep),
+        },
+      );
+    }
+  }, [data]);
+
+  const save = useMutation({
+    mutationFn: async () => {
+      if (!draft) return null;
+      await api.setAutoBackup({
+        enabled: draft.enabled,
+        folder: draft.folder || null,
+        password: draft.password || null,
+        keep: Number(draft.keep) || 0,
+      });
+      // The first backup shows at once whether the folder really works.
+      return draft.enabled ? api.runAutoBackup(true) : null;
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Restore failed."),
+    onSuccess: (file) => {
+      setDraft((prev) => prev && { ...prev, password: "" });
+      if (file) toast.success("Backup saved.", { description: file });
+      else toast.success("Automatic backup is off.");
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Backup failed."),
+    onSettled: () => invalidate("auto-backup", "notifications"),
   });
 
+  if (!data || !draft) return null;
+
   const pick = async () => {
-    const chosen = await openDialog({
-      title: "Choose a StockPulse backup",
-      multiple: false,
-      filters: [{ name: "StockPulse backup", extensions: ["spbak", "db"] }],
-    });
-    if (typeof chosen === "string") setPath(chosen);
+    const chosen = await openDialog({ title: "Folder for automatic backups", directory: true });
+    if (typeof chosen === "string") setDraft({ ...draft, folder: chosen });
   };
 
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => !open && onClose()}
-      title="Restore from backup"
-      description="This replaces everything currently in the app."
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
+    <Card>
+      <CardHeader
+        title="Automatic backup"
+        subtitle="One file per day, refreshed every few hours while the app is open."
+        action={
+          <Switch
+            checked={draft.enabled}
+            onCheckedChange={(enabled) => setDraft({ ...draft, enabled })}
+          />
+        }
+      />
+      <div className="space-y-4 p-4">
+        {draft.enabled && (
+          <>
+            <Field label="Folder" hint="A USB drive or a synced cloud folder is safest.">
+              <div className="flex gap-2">
+                <Input value={draft.folder} readOnly placeholder="No folder chosen" />
+                <Button variant="secondary" onClick={pick}>
+                  Browse
+                </Button>
+              </div>
+            </Field>
+            <div className="grid grid-cols-2 gap-4">
+              <Field
+                label="Backup password"
+                hint={
+                  data.has_password
+                    ? "Leave empty to keep the current one."
+                    : "At least 6 characters. You need it to restore."
+                }
+              >
+                <Input
+                  type="password"
+                  value={draft.password}
+                  placeholder={data.has_password ? "Saved" : ""}
+                  autoComplete="new-password"
+                  onChange={(e) => setDraft({ ...draft, password: e.target.value })}
+                />
+              </Field>
+              <Field label="Backups to keep" hint="Older automatic backups are removed.">
+                <Input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={draft.keep}
+                  onChange={(e) => setDraft({ ...draft, keep: e.target.value })}
+                />
+              </Field>
+            </div>
+          </>
+        )}
+        {data.last_error && (
+          <p className="rounded-lg bg-[var(--danger-soft)] px-3 py-2 text-[12px] text-[var(--danger)]">
+            The last automatic backup failed: {data.last_error}
+          </p>
+        )}
+        <div className="flex items-center justify-between gap-4">
+          <p className="text-[12px] text-[var(--text-subtle)]">
+            {data.last_run ? `Last backup: ${formatDateTime(data.last_run)}` : "No automatic backup yet."}
+          </p>
+          <Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>
+            {draft.enabled ? "Save and back up now" : "Save"}
           </Button>
-          <Button
-            variant="danger"
-            disabled={!path || !password}
-            loading={restore.isPending}
-            onClick={() => restore.mutate()}
-          >
-            Restore and replace
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-3">
-        <p className="rounded-lg bg-[var(--danger-soft)] px-3 py-2 text-[12px] text-[var(--danger)]">
-          Everything currently in StockPulse will be overwritten by the backup. Take a backup of the
-          current data first if you might need it.
-        </p>
-        <Field label="Backup file">
-          <div className="flex gap-2">
-            <Input value={path} readOnly placeholder="No file chosen" />
-            <Button variant="secondary" onClick={pick}>
-              Browse
-            </Button>
-          </div>
-        </Field>
-        <Field label="Backup password">
-          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-        </Field>
+        </div>
       </div>
-    </Dialog>
+    </Card>
   );
 }
 

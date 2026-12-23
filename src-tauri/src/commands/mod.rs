@@ -1,10 +1,14 @@
 pub mod admin;
 pub mod auth;
+pub mod backup;
+pub mod cash;
 pub mod finance;
+pub mod import;
 pub mod insights;
 pub mod inventory;
 pub mod sales;
 pub mod setup;
+pub mod warranty;
 
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
@@ -85,6 +89,26 @@ pub fn push_notification(
             now_iso()
         ],
     );
+}
+
+/// Read one value from the key/value table.
+pub fn meta(conn: &Connection, key: &str) -> AppResult<Option<String>> {
+    Ok(conn
+        .query_row("SELECT value FROM app_meta WHERE key = ?1", [key], |r| r.get(0))
+        .optional()?)
+}
+
+/// Store one value in the key/value table, or remove it.
+pub fn set_meta(conn: &Connection, key: &str, value: Option<&str>) -> AppResult<()> {
+    match value {
+        Some(value) => conn.execute(
+            "INSERT INTO app_meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [key, value],
+        )?,
+        None => conn.execute("DELETE FROM app_meta WHERE key = ?1", [key])?,
+    };
+    Ok(())
 }
 
 /// Whether the employees module is switched on for this shop.

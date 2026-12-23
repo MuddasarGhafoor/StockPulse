@@ -31,10 +31,7 @@ pub fn ensure_db_open(state: &AppState) -> AppResult<()> {
     // file was copied from another machine). Say so plainly instead of
     // reporting a generic corruption error.
     if path.exists() && !existing_key {
-        return Err(AppError::internal(
-            "The database is encrypted but its key is missing from this machine's credential store. \
-             Restore from a password-protected backup to recover your data.",
-        ));
+        return Err(AppError::KeyMissing);
     }
 
     let key = security::get_or_create_db_key(&state.data_dir)?;
@@ -181,6 +178,7 @@ pub fn complete_setup_impl(state: &AppState, input: SetupInput) -> AppResult<Ses
             role: Role::Owner,
             permissions: effective_permissions(Role::Owner, None),
             must_change_password: false,
+            locked: false,
         };
         audit(
             conn,
@@ -223,6 +221,8 @@ pub struct ShopSettings {
     pub employees_enabled: bool,
     pub low_stock_threshold: i64,
     pub aging_days: i64,
+    /// Minutes without activity before the screen locks. 0 means never.
+    pub auto_lock_minutes: i64,
     pub theme: String,
     pub accent: String,
 }
@@ -241,7 +241,8 @@ pub fn get_settings_impl(state: &AppState) -> AppResult<ShopSettings> {
                     invoice_footer, warranty_terms, default_warranty_days,
                     tax_enabled, default_tax_bp,
                     print_a4_enabled, print_thermal_enabled, default_print_format,
-                    employees_enabled, low_stock_threshold, aging_days, theme, accent
+                    employees_enabled, low_stock_threshold, aging_days, theme, accent,
+                    auto_lock_minutes
              FROM shop_settings WHERE id = 1",
             [],
             |r| {
@@ -272,6 +273,7 @@ pub fn get_settings_impl(state: &AppState) -> AppResult<ShopSettings> {
                     aging_days: r.get(23)?,
                     theme: r.get(24)?,
                     accent: r.get(25)?,
+                    auto_lock_minutes: r.get(26)?,
                 })
             },
         )
@@ -318,7 +320,7 @@ pub fn update_settings_impl(state: &AppState, input: ShopSettings) -> AppResult<
                 tax_enabled = ?16, default_tax_bp = ?17,
                 print_a4_enabled = ?18, print_thermal_enabled = ?19, default_print_format = ?20,
                 employees_enabled = ?21, low_stock_threshold = ?22, aging_days = ?23,
-                theme = ?24, accent = ?25, updated_at = ?26
+                theme = ?24, accent = ?25, updated_at = ?26, auto_lock_minutes = ?27
              WHERE id = 1",
             params![
                 input.shop_name.trim(),
@@ -347,6 +349,7 @@ pub fn update_settings_impl(state: &AppState, input: ShopSettings) -> AppResult<
                 input.theme,
                 input.accent,
                 now_iso(),
+                input.auto_lock_minutes.clamp(0, 480),
             ],
         )?;
         audit(conn, Some(&session), "settings.update", "shop", Some(1), None);

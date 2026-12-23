@@ -28,6 +28,7 @@ pub mod perm {
     pub const BACKUP_MANAGE: &str = "backup.manage";
     pub const AUDIT_VIEW: &str = "audit.view";
     pub const SALES_VOID: &str = "sales.void";
+    pub const CASH_CLOSE: &str = "cash.close";
 
     pub const ALL: &[&str] = &[
         POS_SELL,
@@ -50,6 +51,7 @@ pub mod perm {
         BACKUP_MANAGE,
         AUDIT_VIEW,
         SALES_VOID,
+        CASH_CLOSE,
     ];
 
     /// A manager runs the shop day to day but does not control accounts,
@@ -71,6 +73,7 @@ pub mod perm {
         REPORTS_VIEW,
         REPORTS_PROFIT,
         SALES_VOID,
+        CASH_CLOSE,
     ];
 
     /// A salesman sells and looks things up. No costs, no profit, no price edits.
@@ -150,6 +153,9 @@ pub struct Session {
     /// Signed in with a password someone else chose. Nothing else works until
     /// it is replaced.
     pub must_change_password: bool,
+    /// The screen is locked: the person is still signed in, but nothing works
+    /// until they enter their password again.
+    pub locked: bool,
 }
 
 impl Session {
@@ -194,6 +200,16 @@ impl AppState {
 
     /// The signed-in user, even if they still have to choose a password.
     pub fn signed_in(&self) -> AppResult<Session> {
+        let session = self.session_behind_lock()?;
+        if session.locked {
+            return Err(AppError::Locked);
+        }
+        Ok(session)
+    }
+
+    /// The signed-in user, even while the screen is locked. Only for unlocking,
+    /// signing out and work the app does by itself.
+    pub fn session_behind_lock(&self) -> AppResult<Session> {
         self.session
             .lock()
             .map_err(|_| AppError::internal("session lock poisoned"))?

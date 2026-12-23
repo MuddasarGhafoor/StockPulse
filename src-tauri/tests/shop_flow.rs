@@ -185,6 +185,11 @@ fn sale_computes_money_correctly_and_removes_stock() {
 
     let sale = sales::get_sale_impl(&state, receipt.sale_id).expect("invoice");
     assert_eq!(sale.items.len(), 1);
+    assert_eq!(
+        sale.items[0].description,
+        "HP ProBook 450 G8 / Intel Core i5 / 8GB RAM / 512GB NVMe SSD",
+        "the invoice names the exact laptop, not just the series"
+    );
     assert_eq!(sale.sale.status, "completed");
     assert_eq!(
         sale.items[0].serial_no, sold_serial,

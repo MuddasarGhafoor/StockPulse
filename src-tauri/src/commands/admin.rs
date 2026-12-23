@@ -2,7 +2,7 @@
 
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::State;
 
 use super::{audit, clean, paging, setup::ensure_db_open, Page};
@@ -477,11 +477,38 @@ pub fn list_audit_log(
 // Backup and restore
 // ---------------------------------------------------------------------------
 
+pub(super) fn check_backup_password(password: &str) -> AppResult<()> {
+    if password.chars().count() < 6 {
+        return Err(AppError::validation(
+            "Use a backup password of at least 6 characters. You will need it to restore.",
+        ));
+    }
+    Ok(())
+}
+
+/// The folder has to exist, and must not be the app's own: saving over the live
+/// database would destroy the very data being backed up.
+pub(super) fn check_backup_folder(state: &AppState, folder: &Path) -> AppResult<()> {
+    if !folder.is_dir() {
+        return Err(AppError::validation("The backup folder could not be found."));
+    }
+    let same = match (folder.canonicalize(), state.data_dir.canonicalize()) {
+        (Ok(folder), Ok(data)) => folder == data,
+        _ => false,
+    };
+    if same {
+        return Err(AppError::validation(
+            "Choose a folder outside StockPulse's own data folder.",
+        ));
+    }
+    Ok(())
+}
+
 /// Write a password-protected copy of the database.
 ///
 /// The live file is locked to this machine, so backups carry their own password
 /// and can be restored onto a replacement PC.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_backup(
     state: State<'_, AppState>,
     destination: String,
@@ -497,26 +524,10 @@ pub fn create_backup_impl(
 ) -> AppResult<String> {
     let session = state.current_session()?;
     session.require(perm::BACKUP_MANAGE)?;
-    if password.chars().count() < 6 {
-        return Err(AppError::validation(
-            "Use a backup password of at least 6 characters. You will need it to restore.",
-        ));
-    }
+    check_backup_password(&password)?;
 
     let dest = PathBuf::from(&destination);
-    if dest.parent().map(|p| !p.exists()).unwrap_or(false) {
-        return Err(AppError::validation("That folder does not exist."));
-    }
-    // Saving over the live database would destroy the very data being backed up.
-    let same_folder = match (dest.parent().map(|p| p.canonicalize()), state.data_dir.canonicalize()) {
-        (Some(Ok(folder)), Ok(data)) => folder == data,
-        _ => false,
-    };
-    if same_folder {
-        return Err(AppError::validation(
-            "Choose a folder outside StockPulse's own data folder.",
-        ));
-    }
+    check_backup_folder(state, dest.parent().unwrap_or(Path::new("")))?;
 
     with_db!(state, |conn| {
         db::export_encrypted_copy(conn, &dest, &password)?;
@@ -534,7 +545,7 @@ pub fn create_backup_impl(
 
 /// Replace the live database with a backup. The app must be re-opened
 /// afterwards, so this signs the user out.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn restore_backup(
     state: State<'_, AppState>,
     source: String,
@@ -551,11 +562,13 @@ pub fn restore_backup_impl(state: &AppState, source: String, password: String) -
 
 /// Swap the backup in, reopen the database and sign everyone out. If the
 /// restored copy cannot be opened, the previous data goes back.
-fn replace_with_backup(state: &AppState, source: &str, password: &str) -> AppResult<()> {
+pub(super) fn replace_with_backup(state: &AppState, source: &str, password: &str) -> AppResult<()> {
     let src = PathBuf::from(source);
     if !src.exists() {
         return Err(AppError::validation("That backup file does not exist."));
     }
+    // Before anything is closed or a new key is made for it.
+    db::check_backup(&src, password)?;
 
     let live_path = db::db_path(&state.data_dir);
     let key = security::get_or_create_db_key(&state.data_dir)?;
@@ -609,6 +622,10 @@ pub fn seed_demo_data(state: State<'_, AppState>) -> AppResult<String> {
 
 #[tauri::command]
 pub fn wipe_demo_data(state: State<'_, AppState>) -> AppResult<()> {
+    wipe_demo_data_impl(&state)
+}
+
+pub fn wipe_demo_data_impl(state: &AppState) -> AppResult<()> {
     let session = state.current_session()?;
     session.require(perm::SETTINGS_MANAGE)?;
 

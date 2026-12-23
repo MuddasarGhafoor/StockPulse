@@ -1,12 +1,21 @@
 import * as React from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { KeyRound, Palette, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
 import { ROLE_DESCRIPTIONS, ROLE_LABELS } from "@/lib/permissions";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { Button, Card, CardHeader, Field, Input, PageHeader } from "@/components/ui";
-import { ACCENTS, useSession, useTheme, type Accent, type ThemeMode } from "@/app/providers";
+import { PromptDialog } from "@/components/overlays";
+import { RecoveryCodeDialog } from "@/components/RecoveryCodeDialog";
+import {
+  ACCENTS,
+  useInvalidate,
+  useSession,
+  useTheme,
+  type Accent,
+  type ThemeMode,
+} from "@/app/providers";
 
 export default function AccountPage() {
   const { session, setSession } = useSession();
@@ -160,8 +169,60 @@ export default function AccountPage() {
             </Button>
           </form>
         </Card>
+
+        {session?.role === "owner" && <RecoveryCard />}
       </div>
     </div>
+  );
+}
+
+function RecoveryCard() {
+  const invalidate = useInvalidate();
+  const [asking, setAsking] = React.useState(false);
+  const [code, setCode] = React.useState<string | null>(null);
+  const { data: created } = useQuery({
+    queryKey: ["recovery-code"],
+    queryFn: api.recoveryCodeDate,
+  });
+
+  const create = useMutation({
+    mutationFn: (password: string) => api.createRecoveryCode(password),
+    onSuccess: (next) => {
+      setAsking(false);
+      setCode(next);
+      invalidate("recovery-code");
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Could not make a new code."),
+  });
+
+  return (
+    <Card>
+      <CardHeader
+        title="Recovery code"
+        subtitle="The way back in if you forget the owner password."
+        action={
+          <Button size="sm" variant="secondary" onClick={() => setAsking(true)}>
+            {created ? "Make a new code" : "Make a code"}
+          </Button>
+        }
+      />
+      <p className="p-4 text-[13px] text-[var(--text-muted)]">
+        {created
+          ? `Your code was made on ${formatDate(created.slice(0, 10))}. A new one replaces it.`
+          : "You have no recovery code yet. Without one, a forgotten password locks you out of your shop."}
+      </p>
+      <PromptDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title="Make a recovery code"
+        label="Your current password"
+        type="password"
+        confirmLabel="Make code"
+        loading={create.isPending}
+        onSubmit={(password) => create.mutate(password)}
+      />
+      {code && <RecoveryCodeDialog code={code} onDone={() => setCode(null)} />}
+    </Card>
   );
 }
 

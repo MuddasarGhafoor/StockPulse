@@ -22,9 +22,71 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 3,
         sql: V3_WRITE_OFFS,
     },
+    Migration {
+        version: 4,
+        sql: V4_CASH_CLOSINGS,
+    },
+    Migration {
+        version: 5,
+        sql: V5_WARRANTY_CLAIMS,
+    },
+    Migration {
+        version: 6,
+        sql: V6_AUTO_LOCK,
+    },
 ];
 
-pub const LATEST_VERSION: i32 = 3;
+pub const LATEST_VERSION: i32 = 6;
+
+const V6_AUTO_LOCK: &str = r#"
+ALTER TABLE shop_settings ADD COLUMN auto_lock_minutes INTEGER NOT NULL DEFAULT 0;
+"#;
+
+/// Sold laptops that came back for repair. `in_warranty` is how it was on the
+/// day of the claim.
+const V5_WARRANTY_CLAIMS: &str = r#"
+ALTER TABLE shop_settings ADD COLUMN claim_next_number INTEGER NOT NULL DEFAULT 1;
+CREATE TABLE warranty_claims (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    claim_no       TEXT    NOT NULL UNIQUE,
+    sale_item_id   INTEGER NOT NULL REFERENCES sale_items(id),
+    claim_date     TEXT    NOT NULL,
+    customer_name  TEXT,
+    customer_phone TEXT,
+    problem        TEXT    NOT NULL,
+    in_warranty    INTEGER NOT NULL,
+    status         TEXT    NOT NULL DEFAULT 'received'
+                   CHECK (status IN ('received','repairing','ready','closed')),
+    outcome        TEXT    CHECK (outcome IN ('repaired','rejected','returned')),
+    cost_paisa     INTEGER NOT NULL DEFAULT 0,
+    notes          TEXT,
+    closed_date    TEXT,
+    created_by     INTEGER REFERENCES users(id),
+    created_at     TEXT    NOT NULL,
+    updated_at     TEXT    NOT NULL
+);
+CREATE INDEX idx_claims_item ON warranty_claims(sale_item_id);
+CREATE INDEX idx_sale_items_serial ON sale_items(serial_no COLLATE NOCASE);
+"#;
+
+/// One count of the cash drawer per day, with the totals as they were then.
+const V4_CASH_CLOSINGS: &str = r#"
+CREATE TABLE cash_closings (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    closing_date    TEXT    NOT NULL UNIQUE,
+    opening_paisa   INTEGER NOT NULL,
+    sales_paisa     INTEGER NOT NULL,
+    refunds_paisa   INTEGER NOT NULL,
+    expenses_paisa  INTEGER NOT NULL,
+    added_paisa     INTEGER NOT NULL DEFAULT 0,
+    taken_out_paisa INTEGER NOT NULL DEFAULT 0,
+    expected_paisa  INTEGER NOT NULL,
+    counted_paisa   INTEGER NOT NULL,
+    notes           TEXT,
+    closed_by       INTEGER REFERENCES users(id),
+    created_at      TEXT    NOT NULL
+);
+"#;
 
 /// The day a laptop was written off, which is the day its cost becomes a loss.
 /// Also opens a report for laptops that came back damaged, because without one

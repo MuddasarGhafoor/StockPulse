@@ -10,11 +10,18 @@ import type {
   AppErrorShape,
   AppStatus,
   AuditRow,
+  AutoBackup,
+  AutoBackupInput,
   BatchInput,
   BatchRow,
   BillInput,
   BillRow,
   Brand,
+  CashClosing,
+  CashDay,
+  ClaimOutcome,
+  ClaimStatus,
+  CloseDayInput,
   Dashboard,
   DamageInput,
   DamageRow,
@@ -28,6 +35,7 @@ import type {
   MaintenanceRow,
   Notification,
   Page,
+  PaymentMethod,
   PriceChange,
   ProfitAndLoss,
   ProfitRow,
@@ -42,12 +50,14 @@ import type {
   SearchHit,
   Session,
   ShopSettings,
+  SoldItem,
   UnitDetail,
   UnitFilter,
   UnitInput,
   UnitRow,
   UserInput,
   UserRow,
+  WarrantyClaim,
 } from "./types";
 
 export class ApiError extends Error {
@@ -107,6 +117,12 @@ export const api = {
   // -- auth -----------------------------------------------------------------
   login: (username: string, password: string) => call<Session>("login", { username, password }),
   logout: () => call<void>("logout"),
+  lock: () => call<void>("lock_app"),
+  unlock: (password: string) => call<Session>("unlock_app", { password }),
+  createRecoveryCode: (password: string) => call<string>("create_recovery_code", { password }),
+  recoveryCodeDate: () => call<string | null>("recovery_code_date"),
+  recoverOwner: (code: string, newPassword: string) =>
+    call<{ session: Session; new_code: string }>("recover_owner", { code, newPassword }),
   currentUser: () => call<Session | null>("current_user"),
   changePassword: (currentPassword: string, newPassword: string) =>
     call<Session>("change_password", { currentPassword, newPassword }),
@@ -117,10 +133,17 @@ export const api = {
   findUnitByCode: (code: string) => call<UnitRow | null>("find_unit_by_code", { code }),
   getUnit: (id: number) => call<UnitDetail>("get_unit", { id }),
   createUnitsBulk: (batch: BatchInput | null, units: UnitInput[]) =>
-    call<{ created: number; batch_id: number | null; batch_ref: string | null; skus: string[] }>(
-      "create_units_bulk",
-      { batch, units },
-    ),
+    call<{
+      created: number;
+      batch_id: number | null;
+      batch_ref: string | null;
+      ids: number[];
+      skus: string[];
+    }>("create_units_bulk", { batch, units }),
+  readStockFile: (path: string) =>
+    call<{ headers: string[]; rows: string[][]; lines: number[] }>("read_stock_file", { path }),
+  /** Which of these serial numbers are already in stock records. */
+  knownSerials: (serials: string[]) => call<string[]>("known_serials", { serials }),
   updateUnit: (id: number, input: UnitInput) => call<void>("update_unit", { id, input }),
   deleteUnit: (id: number) => call<void>("delete_unit", { id }),
   changeUnitPrice: (id: number, newPricePaisa: number, reason: string | null) =>
@@ -230,6 +253,42 @@ export const api = {
     call<string>("create_backup", { destination, password }),
   restoreBackup: (source: string, password: string) =>
     call<void>("restore_backup", { source, password }),
+  /** Exact serial number, SKU, invoice number or phone. */
+  findSold: (code: string) => call<SoldItem[]>("find_sold", { code }),
+  listClaims: (closed: boolean, page: number, pageSize: number) =>
+    call<Page<WarrantyClaim>>("list_claims", { closed, page, pageSize }),
+  createClaim: (input: {
+    sale_item_id: number;
+    problem: string;
+    customer_name: string;
+    customer_phone: string;
+    notes: string;
+  }) => call<string>("create_claim", { input }),
+  updateClaim: (id: number, status: ClaimStatus, notes: string) =>
+    call<void>("update_claim", { id, status, notes }),
+  closeClaim: (
+    id: number,
+    input: {
+      outcome: ClaimOutcome;
+      cost_paisa: number;
+      payment_method: PaymentMethod;
+      notes: string;
+    },
+  ) => call<void>("close_claim", { id, input }),
+
+  cashDay: (date: string) => call<CashDay>("cash_day", { date }),
+  closeCashDay: (input: CloseDayInput) => call<CashClosing>("close_cash_day", { input }),
+  reopenCashDay: (date: string) => call<void>("reopen_cash_day", { date }),
+  listCashClosings: (page: number, pageSize: number) =>
+    call<Page<CashClosing>>("list_cash_closings", { page, pageSize }),
+
+  getAutoBackup: () => call<AutoBackup>("get_auto_backup"),
+  setAutoBackup: (input: AutoBackupInput) => call<AutoBackup>("set_auto_backup", { input }),
+  /** Makes the automatic backup when it is due, or right away with `now`. */
+  runAutoBackup: (now: boolean) => call<string | null>("run_auto_backup", { now }),
+  /** For a computer without a shop: no sign-in needed. */
+  restoreFirstRun: (source: string, password: string) =>
+    call<void>("restore_first_run", { source, password }),
   seedDemoData: () => call<string>("seed_demo_data"),
   wipeDemoData: () => call<void>("wipe_demo_data"),
 };

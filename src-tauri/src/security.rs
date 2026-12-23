@@ -53,6 +53,26 @@ pub fn validate_password_strength(password: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// Letters and digits that cannot be mistaken for each other on paper.
+const CODE_LETTERS: &[u8; 32] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+/// A random code such as `7KQ2-M9XA-...`: 20 characters, 100 bits.
+pub fn new_recovery_code() -> String {
+    let mut bytes = [0u8; 20];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    let letters: Vec<char> =
+        bytes.iter().map(|b| CODE_LETTERS[usize::from(b % 32)] as char).collect();
+    letters.chunks(4).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join("-")
+}
+
+/// Drop everything people add or change when typing a code from paper.
+pub fn clean_recovery_code(code: &str) -> String {
+    code.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
 /// The 32-byte key that encrypts the whole database, hex-encoded for
 /// `PRAGMA key = "x'...'"` so SQLCipher uses it as a raw key (no KDF pass).
 #[derive(Clone)]
@@ -92,10 +112,14 @@ pub fn get_or_create_db_key(data_dir: &Path) -> AppResult<DbKey> {
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
 
+    // Only a vault that clearly holds no key may be written to. One that failed
+    // to answer could still hold the key of an existing database.
+    let mut vault_is_empty = false;
     if let Ok(entry) = keyring_entry() {
         match entry.get_password() {
             Ok(existing) if !existing.trim().is_empty() => return Ok(DbKey(existing)),
-            _ => {}
+            Ok(_) | Err(keyring::Error::NoEntry) => vault_is_empty = true,
+            Err(_) => {}
         }
     }
 
@@ -114,9 +138,9 @@ pub fn get_or_create_db_key(data_dir: &Path) -> AppResult<DbKey> {
     let hex_key: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
 
     let mut stored_in_vault = false;
-    if let Ok(entry) = keyring_entry() {
-        if entry.set_password(&hex_key).is_ok() {
-            stored_in_vault = true;
+    if vault_is_empty {
+        if let Ok(entry) = keyring_entry() {
+            stored_in_vault = entry.set_password(&hex_key).is_ok();
         }
     }
     if !stored_in_vault {

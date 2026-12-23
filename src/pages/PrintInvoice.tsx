@@ -43,7 +43,7 @@ export default function PrintInvoicePage() {
   if (isLoading || !sale || !settings || !format) return <LoadingBlock />;
 
   return (
-    <div className="h-full overflow-y-auto bg-[var(--surface-2)]">
+    <div className="print-page h-full overflow-y-auto bg-[var(--surface-2)]">
       <style>{`
         @page { size: ${format === "a4" ? "A4" : "80mm auto"}; margin: ${
           format === "a4" ? "12mm 10mm" : "3mm"
@@ -178,7 +178,7 @@ function A4Invoice({ sale, settings }: { sale: SaleDetail; settings: ShopSetting
             <tr key={item.id}>
               <td style={td}>{index + 1}</td>
               <td style={td}>
-                <div style={{ fontWeight: 600 }}>{item.description}</div>
+                <ItemName description={item.description} specsSize="8.5pt" weight={600} />
                 <div style={{ fontSize: "8pt", color: "#555" }}>
                   {item.sku}
                   {item.warranty_days > 0 &&
@@ -280,6 +280,28 @@ function A4Invoice({ sale, settings }: { sale: SaleDetail; settings: ShopSetting
   );
 }
 
+/**
+ * The laptop's name with its specification underneath. Invoices from before the
+ * specification was recorded simply show the name.
+ */
+function ItemName({
+  description,
+  specsSize,
+  weight,
+}: {
+  description: string;
+  specsSize: string;
+  weight: number;
+}) {
+  const [name, ...specs] = description.split(" / ");
+  return (
+    <>
+      <div style={{ fontWeight: weight }}>{name}</div>
+      {specs.length > 0 && <div style={{ fontSize: specsSize }}>{specs.join(" · ")}</div>}
+    </>
+  );
+}
+
 const th: React.CSSProperties = {
   border: "1px solid #ccc",
   padding: "2mm",
@@ -351,7 +373,7 @@ function ThermalReceipt({ sale, settings }: { sale: SaleDetail; settings: ShopSe
 
       {sale.items.map((item) => (
         <div key={item.id} style={{ marginBottom: "2mm" }}>
-          <div style={{ fontWeight: 700 }}>{item.description}</div>
+          <ItemName description={item.description} specsSize="8pt" weight={700} />
           {item.serial_no && <div style={{ fontSize: "7.5pt" }}>S/N: {item.serial_no}</div>}
           <div style={{ display: "flex", justifyContent: "space-between" }}>
             <span style={{ fontSize: "8pt" }}>

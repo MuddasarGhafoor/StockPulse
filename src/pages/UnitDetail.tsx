@@ -1,7 +1,7 @@
 import * as React from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, Pencil, Tag, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Barcode, Pencil, Tag, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
 import type { Condition, DamageInput, UnitInput } from "@/lib/types";
@@ -80,6 +80,11 @@ export default function UnitDetailPage() {
             <Button variant="ghost" onClick={() => navigate("/inventory")}>
               <ArrowLeft className="h-4 w-4" /> Back
             </Button>
+            {unit.status === "in_stock" && (
+              <Button variant="ghost" onClick={() => navigate(`/print/labels?ids=${unit.id}`)}>
+                <Barcode className="h-4 w-4" /> Label
+              </Button>
+            )}
             {can(perm.PRICE_CHANGE) && unit.status === "in_stock" && (
               <Button variant="secondary" onClick={() => setPriceOpen(true)}>
                 <Tag className="h-4 w-4" /> Change price

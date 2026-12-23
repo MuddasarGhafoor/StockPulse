@@ -1,7 +1,15 @@
 import * as React from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Download, Filter, Package, Plus, SlidersHorizontal } from "lucide-react";
+import {
+  Barcode,
+  Download,
+  FileSpreadsheet,
+  Filter,
+  Package,
+  Plus,
+  SlidersHorizontal,
+} from "lucide-react";
 import { api } from "@/lib/api";
 import type { Condition, UnitFilter, UnitRow, UnitStatus } from "@/lib/types";
 import { formatMoney } from "@/lib/money";
@@ -11,6 +19,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   EmptyState,
   ErrorBlock,
   PageHeader,
@@ -112,7 +121,43 @@ export default function InventoryPage() {
     );
   };
 
+  // Kept while paging and searching, so labels can be collected from anywhere.
+  const [selected, setSelected] = React.useState<Set<number>>(new Set());
+  const onPage = data?.items ?? [];
+  const allOnPage = onPage.length > 0 && onPage.every((u) => selected.has(u.id));
+  const select = (ids: number[], on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
+      return next;
+    });
+
   const columns: Column<UnitRow>[] = [
+    {
+      key: "select",
+      header: (
+        <Checkbox
+          aria-label="Select all on this page"
+          checked={allOnPage}
+          onChange={(e) =>
+            select(
+              onPage.map((u) => u.id),
+              e.target.checked,
+            )
+          }
+        />
+      ),
+      width: "36px",
+      cell: (u) => (
+        <span onClick={(e) => e.stopPropagation()}>
+          <Checkbox
+            aria-label={`Select ${u.sku}`}
+            checked={selected.has(u.id)}
+            onChange={(e) => select([u.id], e.target.checked)}
+          />
+        </span>
+      ),
+    },
     {
       key: "sku",
       header: "SKU",
@@ -201,9 +246,28 @@ export default function InventoryPage() {
         }
         actions={
           <>
+            {selected.size > 0 && (
+              <>
+                <Button variant="ghost" onClick={() => setSelected(new Set())}>
+                  Clear selection
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => navigate(`/print/labels?ids=${[...selected].join(",")}`)}
+                >
+                  <Barcode className="h-4 w-4" /> Print {selected.size} label
+                  {selected.size === 1 ? "" : "s"}
+                </Button>
+              </>
+            )}
             <Button variant="ghost" onClick={exportCsv} disabled={!data?.items.length}>
               <Download className="h-4 w-4" /> Export
             </Button>
+            {can(perm.INVENTORY_EDIT) && (
+              <Button variant="secondary" onClick={() => navigate("/inventory/import")}>
+                <FileSpreadsheet className="h-4 w-4" /> Import
+              </Button>
+            )}
             {can(perm.INVENTORY_EDIT) && (
               <Button variant="primary" onClick={() => navigate("/inventory/new")}>
                 <Plus className="h-4 w-4" /> Add laptops
