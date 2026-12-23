@@ -1,0 +1,26 @@
+# Build configuration for StockPulse.
+#
+# SQLCipher (whole-database AES-256 encryption) is compiled from the bundled C
+# sources by MSVC and linked against OpenSSL's *static* crypto library, so the
+# shipped StockPulse.exe carries OpenSSL inside it and shop computers need no
+# OpenSSL install.
+#
+# OPENSSL_LIB_DIR points at a staged directory rather than the OpenSSL install
+# because libsqlite3-sys emits a plain `libcrypto` link directive (it ignores
+# OPENSSL_STATIC), and ShiningLight's distribution uses that exact name for its
+# *import* library — linking it would make the exe depend on libcrypto-4-x64.dll.
+# `pnpm setup:openssl` stages the static library under the expected name; it
+# runs automatically after `pnpm install`.
+#
+# These entries do not use `force`, so anything already set in your shell wins.
+#
+# Prerequisites on a fresh Windows machine:
+#   winget install ShiningLight.OpenSSL.Dev
+#   winget install Microsoft.VisualStudio.2022.BuildTools   (C++ workload)
+
+[env]
+OPENSSL_DIR = "C:/Program Files/OpenSSL-Win64"
+OPENSSL_INCLUDE_DIR = "C:/Program Files/OpenSSL-Win64/include"
+OPENSSL_LIB_DIR = { value = "src-tauri/.openssl-static", relative = true }
+# Never fall back to building OpenSSL from source — that path needs a Windows Perl.
+OPENSSL_NO_VENDOR = "1"
