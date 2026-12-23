@@ -30,7 +30,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
+    "targets": ["nsis"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -38,13 +38,17 @@
       "icons/icon.png",
       "icons/icon.ico"
     ],
-    "copyright": "StockPulse",
+    "publisher": "StockPulse",
+    "homepage": "https://github.com/MuddasarGhafoor/StockPulse",
+    "copyright": "Copyright (c) 2026 Muddasar Ali Ghafoor",
+    "license": "MIT",
     "category": "Business",
     "shortDescription": "Laptop store management system",
     "longDescription": "StockPulse - point of sale, inventory, reporting and accounts for laptop retailers.",
     "windows": {
       "nsis": {
         "installMode": "perMachine",
+        "installerIcon": "icons/icon.ico",
         "languages": ["English"]
       }
     }

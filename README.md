@@ -1,256 +1,235 @@
+<div align="center">
+
+<img src="src/assets/logo.svg" alt="StockPulse logo" width="96" />
+
 # StockPulse
 
-A desktop laptop-store management system for Pakistani retailers - point of sale,
-per-unit inventory, reporting and shop accounts, in one offline application.
+**Run a laptop shop from one offline app: stock, sales, warranty and profit.**
 
-Built as a **Tauri 2** desktop app: a React/TypeScript interface over a Rust core
-that owns all business logic and talks to an **encrypted SQLite** database. It
-runs entirely offline on a single shop computer; nothing is sent anywhere.
+A Windows app for laptop shops in Pakistan. Every laptop has its own record, sales are made by scanning a barcode, and the app keeps track of invoices, returns, warranty claims, expenses and the cash drawer. The database is encrypted and stays on the shop's computer.
 
----
+[![Download for Windows](https://img.shields.io/badge/Download-for_Windows-2563EB?style=for-the-badge&logo=github&logoColor=white)](https://github.com/MuddasarGhafoor/StockPulse/releases/latest)
 
-## What it does
+![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
+![Rust](https://img.shields.io/badge/Rust-2021-000000?logo=rust&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss&logoColor=white)
+![SQLCipher](https://img.shields.io/badge/SQLite-SQLCipher-003B57?logo=sqlite&logoColor=white)
+![Windows](https://img.shields.io/badge/Windows-10_and_11-0078D4)
+[![License: MIT](https://img.shields.io/badge/License-MIT-2563EB)](LICENSE)
 
-**Point of sale.** A counter-ready sale screen. Search or scan a serial number,
-press Enter to add it, take cash / bank transfer / JazzCash / Easypaisa, and print.
-Change is calculated as you type. Bills must be settled in full - there is no
-credit ledger by design.
+</div>
 
-**Per-unit inventory.** Every physical laptop is its own record with its own
-serial, specification, condition, cost, price and warranty - because no two used
-laptops are the same. Adding twenty at once is still fast: fill in what they
-share, generate the rows, then change only what differs (RAM, storage, serial,
-battery health, price) in a spreadsheet-style grid. Any single field of any
-single unit can be edited afterwards.
+<p align="center">
+  <img src="docs/screenshots/dashboard.png" alt="The dashboard with today's sales, this month's profit, the stock on hand and a sales chart" width="100%" />
+</p>
 
-**Returns, damages and price changes.** Take items back against an invoice with
-a full or partial refund, choosing per item whether it goes back on sale or into
-damaged stock. Damaged units are held out of sale until resolved; repair costs
-are added to the unit's cost basis so profit stays honest. Every price and cost
-edit is recorded with who changed it and why.
+| Point of sale | Inventory |
+| :---: | :---: |
+| ![Two laptops on a sale, with the customer and the total](docs/screenshots/point-of-sale.png) | ![The list of laptops with serial number, condition, cost and price](docs/screenshots/inventory.png) |
+| **Invoices** | **Reports** |
+| ![An A4 invoice with specifications and warranty dates](docs/screenshots/invoice.png) | ![The profit and loss report](docs/screenshots/reports.png) |
 
-**Money out.** Expenses by category, and recurring shop bills (rent, electricity,
-internet) with due-date reminders. Paying a bill posts the expense automatically,
-so nothing is counted twice. A shop-maintenance checklist covers the premises
-themselves - AC servicing, wiring, repairs - and recurring tasks reschedule
-themselves when completed.
+## Table of contents
 
-**Reports.** Sales by day/month/year, profit by brand / condition / month /
-salesperson, inventory valuation with stock-age buckets that expose money sitting
-on the shelf, expense breakdowns, and a plain-language profit & loss. Everything
-exports to CSV.
+- [About](#about)
+- [Install](#install)
+- [Features](#features)
+- [More screenshots](#more-screenshots)
+- [Shortcuts](#shortcuts)
+- [Security and privacy](#security-and-privacy)
+- [Tech stack](#tech-stack)
+- [Project structure](#project-structure)
+- [Getting started](#getting-started)
+- [Testing](#testing)
+- [License](#license)
 
-**Dashboard and alerts.** Today's and this month's takings, stock on hand and what
-it is worth, plus cards for anything needing attention: slow-moving stock, unpaid
-bills, damaged units, overdue maintenance.
+## About
 
-**Employees - optional.** A shop can run with a single owner account and never see
-staff features. Switch the module on and you get staff logins, Manager and
-Salesman roles, per-person permission overrides, and "sold by" on every invoice.
-A salesman cannot see purchase costs, profit figures or change prices unless you
-grant it.
+No two used laptops are the same, so a normal shop program that counts "10 pieces" does not fit. In **StockPulse** every laptop has its own serial number, specification, condition, cost, price and warranty. That makes it clear what each one earned, how long it has been on the shelf and whether it is still under warranty when a customer brings it back.
 
----
+It works without internet and without an account. Prices are in rupees, with lakh and crore in the short numbers.
 
-## Security
+## Install
 
-- **Whole-database encryption.** The SQLite file is encrypted with SQLCipher
-  (AES-256). Opening `stockpulse.db` in any SQL tool shows ciphertext, so sales
-  and profit data cannot be read or tampered with outside the app.
-- **Password hashing.** Argon2id (19 MiB, 2 passes) with a per-user salt.
-- **Machine-bound key.** The encryption key lives in the Windows Credential
-  Manager, falling back to a protected file in the app data directory if the
-  vault is unavailable. Copying the `.db` file to another computer yields nothing.
-- **Portable backups.** Because the live key is machine-bound, backups are
-  re-encrypted with a password *you* choose, so they can be restored onto a
-  replacement PC. Keep that password safe - without it, a backup cannot be opened.
-- **Audit trail.** Sign-ins, sales, voids, price changes, stock edits, user
-  changes and backups are all recorded with the user and timestamp.
+1. Open the [latest release](https://github.com/MuddasarGhafoor/StockPulse/releases/latest) and download the file that ends in `setup.exe`.
+2. Run it and follow the steps. It asks for administrator rights, because it installs for everyone who uses the computer.
+3. Start StockPulse, enter the shop's details and create the owner account.
+4. Write down the recovery code it shows. It is the way back in if you forget the owner password.
 
-Money is stored as integer paisa throughout - never floating point - so discounts
-and tax cannot drift by a rupee.
+> [!NOTE]
+> The installer is not signed, so Windows may show "Windows protected your PC". Choose **More info**, then **Run anyway**.
 
----
+To look around first, load the sample data in **Settings > Data & backup**. Before you add your own stock, clear it in the same place. That removes all stock and transactions.
 
-## Building
+## Features
 
-### Prerequisites (one-time, on your development machine)
+### Sell
 
-| Requirement | Install |
-|---|---|
-| Node.js 20+ and pnpm | `winget install OpenJS.NodeJS` then `npm i -g pnpm` |
-| Rust (MSVC toolchain) | https://rustup.rs |
-| Visual Studio Build Tools, C++ workload | `winget install Microsoft.VisualStudio.2022.BuildTools` |
-| OpenSSL (headers + static libs) | `winget install ShiningLight.OpenSSL.Dev` |
-| WebView2 runtime | Preinstalled on Windows 11 |
+| | |
+| --- | --- |
+| **Point of sale** | Scan a serial number or SKU, or search by brand and model. Only the exact laptop is added. |
+| **Payments** | Cash, bank transfer, JazzCash and Easypaisa, with the change worked out for you. |
+| **Invoices** | A4 or 80 mm thermal, with the full specification, serial number, warranty dates and your logo. |
+| **Returns** | Take back one laptop or the whole invoice. Each one goes back on sale or into damaged stock. |
+| **Warranty claims** | Scan a sold laptop to see if it is covered, then follow it from received to repaired. The repair cost goes into your expenses. |
 
-**Why OpenSSL:** SQLCipher needs a crypto provider. StockPulse compiles the
-SQLCipher C sources with MSVC and links them against OpenSSL's **static** crypto
-library, so the shipped `.exe` carries OpenSSL inside it and shop computers need
-no OpenSSL install. Paths are set in [`.cargo/config.toml`](.cargo/config.toml) -
-edit them if your OpenSSL lives elsewhere, or set `OPENSSL_DIR` in your shell,
-which takes precedence.
+### Stock
 
-Getting a *static* link needs one piece of glue, handled by
-`scripts/setup-openssl.mjs` (which runs automatically after `pnpm install`):
-`libsqlite3-sys` emits a plain `libcrypto` link directive and ignores
-`OPENSSL_STATIC`, while the ShiningLight distribution uses that exact name
-(`libcrypto.lib`) for its *import* library and `libcrypto_static.lib` for the
-static one. Left alone the linker picks the import library and the executable
-then requires `libcrypto-4-x64.dll` beside it. The script stages the static
-library under the expected name into `src-tauri/.openssl-static/`, which
-`OPENSSL_LIB_DIR` points at.
+| | |
+| --- | --- |
+| **One record per laptop** | Specification, condition, battery health, cost, price, lowest price and warranty. |
+| **Add many at once** | Fill in what they share, then change only what is different in a grid. |
+| **Import** | Bring your stock list over from Excel or CSV. You check every row before it is added. |
+| **Barcode labels** | Print labels for a label printer (50 x 25 or 40 x 30 mm) or on A4 sheets. |
+| **Damages** | Keep damaged laptops off the shelf until they are repaired or written off. |
+| **Price history** | Every price change is kept, with who made it and why. |
 
-If you ever change this, verify the result rather than trusting the flags:
+### Money
 
-```bash
-dumpbin /dependents src-tauri/target/release/stockpulse.exe
+| | |
+| --- | --- |
+| **Reports** | Sales, profit, stock value, expenses, and profit and loss for any period. Export to CSV. |
+| **Cash closing** | Count the drawer at the end of the day and see if anything is missing. |
+| **Expenses and bills** | Rent, electricity and other bills with reminders. Paying a bill adds the expense. |
+| **Alerts** | Slow stock, low stock, unpaid bills, damaged laptops and overdue maintenance. |
+
+### Run the shop
+
+| | |
+| --- | --- |
+| **Employees** | Optional. Give staff their own sign-in as Manager or Salesman and choose what each person can do. Salesmen do not see costs or profit unless you allow it. |
+| **Screen lock** | Locks after the minutes you choose, or with <kbd>Ctrl</kbd> + <kbd>L</kbd>. The open sale is still there when you unlock. |
+| **Automatic backup** | One password-protected file per day in a folder you choose, such as a USB drive. |
+| **Activity log** | Sign-ins, sales, price changes and other important actions, with the person and the time. |
+| **Themes** | Light and dark, with six accent colours. |
+
+> [!IMPORTANT]
+> Turn on the automatic backup and keep the files somewhere other than the shop's computer. Without a backup, the data is lost if that computer breaks.
+
+## More screenshots
+
+<table>
+  <tr>
+    <td width="50%" valign="top" align="center">
+      <img src="docs/screenshots/import.png" alt="An Excel file matched to the fields of the app" width="100%" />
+      <p align="center"><b>Import</b><br /><sub>The columns of your file are matched for you</sub></p>
+    </td>
+    <td width="50%" valign="top" align="center">
+      <img src="docs/screenshots/labels.png" alt="Barcode labels with the laptop, SKU and price" width="100%" />
+      <p align="center"><b>Barcode labels</b><br /><sub>Ready for the scanner at the counter</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top" align="center">
+      <img src="docs/screenshots/warranty.png" alt="A sold laptop with its warranty and the open claims" width="100%" />
+      <p align="center"><b>Warranty</b><br /><sub>Covered or not, at a glance</sub></p>
+    </td>
+    <td width="50%" valign="top" align="center">
+      <img src="docs/screenshots/cash-closing.png" alt="The cash closing with the expected and the counted amount" width="100%" />
+      <p align="center"><b>Cash closing</b><br /><sub>What should be in the drawer, and what is</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top">
+      <img src="docs/screenshots/light-theme.png" alt="StockPulse in the light theme" width="100%" />
+      <p align="center"><b>Light theme</b></p>
+    </td>
+  </tr>
+</table>
+
+## Shortcuts
+
+| Keys | Action |
+| --- | --- |
+| <kbd>F1</kbd> | New sale |
+| <kbd>F2</kbd> | Inventory |
+| <kbd>F3</kbd> or <kbd>Ctrl</kbd> + <kbd>K</kbd> | Search laptops, invoices and screens |
+| <kbd>Ctrl</kbd> + <kbd>L</kbd> | Lock the screen |
+
+## Security and privacy
+
+| | |
+| --- | --- |
+| **Database** | The whole file is encrypted with SQLCipher (AES-256). The key is kept in the Windows Credential Manager, so a copied file cannot be opened on another computer. |
+| **Passwords** | Saved only as Argon2id hashes, and so is the recovery code. |
+| **Backups** | Encrypted with a password you choose, so you can restore them on a new computer. Without that password they cannot be opened. |
+| **Internet** | Not used. There is no online account, analytics or tracking. |
+| **Storage** | `%APPDATA%\com.stockpulse.pos` |
+
+## Tech stack
+
+| Part | Technology |
+| --- | --- |
+| **App** | [Tauri 2](https://tauri.app), using the WebView2 that comes with Windows |
+| **Backend** | Rust: prices, permissions, stock, reports and every database query |
+| **Database** | SQLite with SQLCipher, linked to OpenSSL |
+| **Interface** | React 19, TypeScript, Tailwind CSS 4, Radix UI, TanStack Query and Recharts |
+| **Build** | Vite 6 and pnpm |
+
+Money is stored in whole paisa, never as decimals, so discounts and tax always add up.
+
+## Project structure
+
+```text
+stockpulse/
+├── src/                  Interface
+│   ├── app/              Window, menu, screen lock, themes and search
+│   ├── components/       Buttons, tables and dialogs
+│   ├── lib/              Calls to the backend, money, barcodes and import
+│   └── pages/            One file per screen
+├── src-tauri/            Rust backend
+│   ├── src/commands/     Everything the interface can ask for
+│   ├── src/db/           Tables, upgrades and sample data
+│   ├── tests/            Tests with a real encrypted database
+│   ├── icons/            App icons, made from src/assets/logo.svg
+│   └── tauri.conf.json   Window and installer settings
+├── scripts/              Prepares OpenSSL for the build
+└── docs/screenshots/
 ```
 
-No `libcrypto-*.dll` in that list means the link is genuinely static.
+## Getting started
 
-> Deliberately **not** used: rusqlite's `bundled-sqlcipher-vendored-openssl`
-> feature. It builds OpenSSL from source, which needs a Windows Perl install
-> plus the `Text::Template` module and NASM, and fails without them. The
-> prebuilt route needs no Perl at all.
+You need [Node.js](https://nodejs.org), [pnpm](https://pnpm.io), [Rust with the C++ build tools](https://tauri.app/start/prerequisites/) and OpenSSL:
 
-### Commands
+```powershell
+winget install ShiningLight.OpenSSL.Dev
+```
 
-```bash
+Then get the code and start the app:
+
+```powershell
+git clone https://github.com/MuddasarGhafoor/StockPulse.git
+cd StockPulse
 pnpm install
-```
-
-Run in development, with hot reload:
-
-```bash
 pnpm app:dev
 ```
 
-Produce the installers:
+If OpenSSL is not in `C:\Program Files\OpenSSL-Win64`, change the path in `.cargo/config.toml`.
 
-```bash
+To make the installer, run the command below. It is saved in `src-tauri/target/release/bundle/nsis`.
+
+```powershell
 pnpm app:build
 ```
 
-Output lands in `src-tauri/target/release/bundle/`:
+## Testing
 
-- `nsis/StockPulse_2.0.0_x64-setup.exe` - the installer to put on a USB stick
-- `msi/StockPulse_2.0.0_x64_en-US.msi` - for deployment tooling
+The backend has 61 tests. They cover sales, refunds, prices, permissions, backups, the cash closing, warranty claims, the import and upgrades from older versions:
 
-Other useful commands:
-
-```bash
-pnpm typecheck
-```
-
-```bash
+```powershell
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-### Tests
+## License
 
-The Rust suite covers the parts where a bug costs money:
-
-- **Unit tests** - integer-paisa arithmetic (a percentage of a bill is exact, not
-  floating point), Argon2 hashing and verification, and permission resolution
-  (an owner can never be locked out; a salesman sees no costs by default).
-- **Integration tests** (`src-tauri/tests/shop_flow.rs`) run the real command
-  functions against a real encrypted database in a temporary directory: bulk
-  stock entry with per-unit overrides, duplicate-serial rejection, a sale's
-  totals/change/profit, a laptop refusing to be sold twice, underpayment being
-  refused, returns restocking or withholding as chosen, and damaged stock
-  dropping out of sale.
-
-Note the commands are split into a `#[tauri::command]` wrapper and a plain
-`*_impl(state: &AppState, …)` function. That is deliberate: it lets the tests
-drive the real logic without standing up a Tauri runtime, whose test harness
-needs a Windows manifest that only the app binary receives.
+Released under the [MIT License](LICENSE). © 2026 Muddasar Ali Ghafoor.
 
 ---
 
-## Installing at a shop
+<div align="center">
 
-1. Copy the `.exe` installer from `bundle/nsis/` onto a USB stick.
-2. Run it on the shop computer and follow the prompts.
-3. Launch StockPulse. The setup wizard asks for the shop name, address and phone,
-   creates the owner account, and asks whether the shop has employees.
-4. In **Settings → Invoices & printing**, turn on A4, thermal, or both, and add
-   the shop logo.
-5. Add stock in **Inventory → Add laptops**, and start selling.
+Built by [MuddasarGhafoor](https://github.com/MuddasarGhafoor) · [Download](https://github.com/MuddasarGhafoor/StockPulse/releases/latest)
 
-Each installation is one independent shop with its own encrypted database,
-branding and settings - the same build can be sold to any number of shops with no
-per-shop code changes.
-
-The installer needs no internet connection. The app itself links OpenSSL
-statically, so the only outside pieces it relies on are the Microsoft Visual C++
-runtime and the WebView2 runtime - both already present on Windows 11 and on any
-up-to-date Windows 10. The Tauri installer pulls WebView2 in automatically if a
-machine somehow lacks it.
-
-**Tell every shop owner:** take a backup regularly
-(**Settings → Data & backup**) and keep it somewhere other than the shop
-computer. If that computer dies and there is no backup, the data is gone - the
-encryption is doing its job.
-
----
-
-## Data location
-
-```
-C:\Users\<user>\AppData\Roaming\com.stockpulse.pos\stockpulse.db
-```
-
----
-
-## Project layout
-
-```
-src/                    React + TypeScript interface
-  app/                  Shell, routing, providers, theming, command palette
-  components/           UI kit, tables, dialogs
-  lib/                  Typed API client, money maths, permissions, helpers
-  pages/                One file per screen
-src-tauri/
-  src/
-    commands/           Tauri commands - the entire API surface
-    db/                 Schema migrations, connection, demo data
-    security.rs         Argon2 hashing, database key management
-    money.rs            Integer-paisa arithmetic
-    state.rs            Session, roles, permission resolution
-legacy/                 The previous Next.js + MSSQL version, kept for reference
-```
-
-The Rust side owns every SQL statement and every business rule - pricing,
-permissions, stock transitions, invoice numbering. The frontend never composes
-SQL, so nothing security-relevant lives in the shipped JavaScript.
-
-### Adding a database change
-
-Append a new entry to `MIGRATIONS` in `src-tauri/src/db/schema.rs` and bump
-`LATEST_VERSION`. Existing shop databases upgrade themselves on next launch.
-Never edit a migration that has already shipped.
-
----
-
-## Keyboard shortcuts
-
-| Key | Action |
-|---|---|
-| `Ctrl` `K` | Search everything / jump to a screen |
-| `F1` | New sale |
-| `F2` | Inventory |
-| `F3` | Search |
-| `Enter` in POS search | Add the first matching laptop |
-
----
-
-## Deliberate scope decisions
-
-- **No customer database.** A name and phone can be typed on a sale for warranty
-  and returns, and past sales are searchable by them, but there are no customer
-  records to maintain.
-- **No vendor records.** Supplier is free text on a purchase batch.
-- **No credit sales.** Bills are settled in full at the counter.
-- **Laptops only.** No accessories or repair jobs in the catalogue.
-- **English interface**, PKR with lakh/crore-aware short formatting.
+</div>

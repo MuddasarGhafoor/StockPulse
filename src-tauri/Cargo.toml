@@ -2,7 +2,9 @@
 name = "stockpulse"
 version = "2.0.0"
 description = "StockPulse - Laptop Store Management System"
-authors = ["StockPulse"]
+authors = ["Muddasar Ali Ghafoor"]
+license = "MIT"
+repository = "https://github.com/MuddasarGhafoor/StockPulse"
 edition = "2021"
 rust-version = "1.77"
 

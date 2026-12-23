@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Button, Card, Field, Input, Switch } from "@/components/ui";
+import logo from "@/assets/logo.svg";
 import { RecoveryCodeDialog } from "@/components/RecoveryCodeDialog";
 import { RestoreDialog } from "@/components/RestoreDialog";
 import { useSession } from "@/app/providers";
@@ -97,11 +98,7 @@ export default function SetupPage() {
     <div className="flex h-full items-center justify-center overflow-y-auto bg-[var(--bg)] p-6">
       <div className="w-full max-w-2xl py-6">
         <div className="mb-6 text-center">
-          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-text)]">
-            <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3 14h4l2-6 3 10 2.5-6H21" />
-            </svg>
-          </div>
+          <img src={logo} alt="" className="mx-auto mb-3 h-12 w-12" />
           <h1 className="text-2xl font-semibold tracking-tight">Welcome to StockPulse</h1>
           <p className="mt-1 text-sm text-[var(--text-muted)]">
             A few details and your shop is ready to trade.

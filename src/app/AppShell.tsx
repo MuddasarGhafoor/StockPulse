@@ -30,6 +30,7 @@ import { perm } from "@/lib/permissions";
 import { Button, Tooltip } from "@/components/ui";
 import { useInvalidate, useSession, useSettings, useTheme } from "./providers";
 import { CommandPalette } from "./CommandPalette";
+import logo from "@/assets/logo.svg";
 import { useLock } from "./LockScreen";
 
 interface NavItem {
@@ -185,11 +186,7 @@ export function AppShell() {
       {/* Sidebar */}
       <aside className="flex w-60 shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface)]">
         <div className="flex items-center gap-2.5 px-4 py-3.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-text)]">
-            <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3 14h4l2-6 3 10 2.5-6H21" />
-            </svg>
-          </div>
+          <img src={logo} alt="" className="h-8 w-8 shrink-0" />
           <div className="min-w-0">
             <p className="truncate text-[13px] font-semibold leading-tight text-[var(--text)]">
               {settings?.shop_name ?? status?.shop_name ?? "StockPulse"}

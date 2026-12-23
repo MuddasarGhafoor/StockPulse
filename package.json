@@ -3,6 +3,7 @@
   "private": true,
   "version": "2.0.0",
   "description": "StockPulse - laptop store management system for Pakistani retailers",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
