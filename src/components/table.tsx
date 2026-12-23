@@ -118,7 +118,7 @@ export function Pagination({
   return (
     <div className="flex items-center justify-between gap-3 border-t border-[var(--border)] px-3 py-2.5 text-[13px] text-[var(--text-muted)]">
       <span className="tnum">
-        {from}–{to} of {total}
+        {from}-{to} of {total}
       </span>
       <div className="flex items-center gap-1">
         <Button

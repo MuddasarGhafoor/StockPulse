@@ -85,6 +85,11 @@ export default function UnitDetailPage() {
                 <Tag className="h-4 w-4" /> Change price
               </Button>
             )}
+            {can(perm.DAMAGES_MANAGE) && unit.status === "damaged" && (
+              <Button variant="secondary" onClick={() => navigate("/damages")}>
+                <AlertTriangle className="h-4 w-4" /> Resolve damage
+              </Button>
+            )}
             {can(perm.DAMAGES_MANAGE) && unit.status === "in_stock" && (
               <Button variant="secondary" onClick={() => setDamageOpen(true)}>
                 <AlertTriangle className="h-4 w-4" /> Report damage
@@ -177,7 +182,7 @@ export default function UnitDetailPage() {
                       {formatMoney(change.new_paisa, { symbol })}
                     </span>
                     <span className="ml-auto text-[11px] text-[var(--text-subtle)]">
-                      {change.changed_by ?? "—"} · {formatDateTime(change.changed_at)}
+                      {change.changed_by ?? "-"} · {formatDateTime(change.changed_at)}
                     </span>
                   </div>
                 ))}
@@ -275,7 +280,9 @@ export default function UnitDetailPage() {
         open={damageOpen}
         onOpenChange={setDamageOpen}
         unitId={unit.id}
-        costPaisa={unit.cost_paisa ?? 0}
+        costPaisa={
+          unit.cost_paisa !== null ? unit.cost_paisa + (unit.extra_cost_paisa ?? 0) : null
+        }
         onSaved={() => invalidate("unit", "units", "damages", "dashboard")}
       />
 
@@ -297,7 +304,7 @@ function Spec({ label, value }: { label: string; value?: string | null }) {
   return (
     <div>
       <dt className="text-[11px] uppercase tracking-wide text-[var(--text-subtle)]">{label}</dt>
-      <dd className="mt-0.5 text-[13px] text-[var(--text)]">{value?.trim() || "—"}</dd>
+      <dd className="mt-0.5 text-[13px] text-[var(--text)]">{value?.trim() || "-"}</dd>
     </div>
   );
 }
@@ -388,7 +395,7 @@ function DamageDialog({
   open: boolean;
   onOpenChange: (v: boolean) => void;
   unitId: number;
-  costPaisa: number;
+  costPaisa: number | null;
   onSaved: () => void;
 }) {
   const symbol = useCurrency();
@@ -414,7 +421,11 @@ function DamageDialog({
         description: form.description?.trim() || null,
       }),
     onSuccess: () => {
-      toast.success("Damage recorded. The laptop is held back from sale.");
+      toast.success(
+        form.action === "write_off"
+          ? "Laptop written off and removed from stock."
+          : "Damage recorded. The laptop is held back from sale.",
+      );
       onSaved();
       onOpenChange(false);
     },
@@ -470,8 +481,22 @@ function DamageDialog({
             placeholder="Describe the damage…"
           />
         </Field>
-        <Field label="Estimated loss" hint={`Cost was ${formatMoney(costPaisa, { symbol })}`}>
-          <MoneyInput symbol={symbol} value={loss} onChange={(e) => setLoss(e.target.value)} />
+        <Field
+          label={form.action === "write_off" ? "Loss to record" : "Estimated loss"}
+          hint={
+            form.action === "write_off"
+              ? "Leave empty to count the full cost."
+              : costPaisa !== null
+                ? `Cost was ${formatMoney(costPaisa, { symbol })}`
+                : undefined
+          }
+        >
+          <MoneyInput
+            symbol={symbol}
+            value={loss}
+            placeholder={form.action === "write_off" ? "Full cost" : undefined}
+            onChange={(e) => setLoss(e.target.value)}
+          />
         </Field>
         <Field label="Repair cost">
           <MoneyInput symbol={symbol} value={repair} onChange={(e) => setRepair(e.target.value)} />
@@ -503,6 +528,8 @@ function EditUnitDialog({
   onSaved: () => void;
 }) {
   const symbol = useCurrency();
+  const { can } = useSession();
+  const mayPrice = can(perm.PRICE_CHANGE);
   const { data: brands } = useQuery({ queryKey: ["brands"], queryFn: api.listBrands });
 
   const [form, setForm] = React.useState<UnitInput>({
@@ -671,15 +698,34 @@ function EditUnitDialog({
           />
         </Field>
 
-        <Field label="Purchase cost">
-          <MoneyInput symbol={symbol} value={cost} onChange={(e) => setCost(e.target.value)} />
-        </Field>
+        {unit.cost_paisa !== null && (
+          <Field label="Purchase cost">
+            <MoneyInput
+              symbol={symbol}
+              value={cost}
+              disabled={!mayPrice}
+              onChange={(e) => setCost(e.target.value)}
+            />
+          </Field>
+        )}
         <Field label="Selling price">
-          <MoneyInput symbol={symbol} value={price} onChange={(e) => setPrice(e.target.value)} />
+          <MoneyInput
+            symbol={symbol}
+            value={price}
+            disabled={!mayPrice}
+            onChange={(e) => setPrice(e.target.value)}
+          />
         </Field>
-        <Field label="Minimum price">
-          <MoneyInput symbol={symbol} value={minPrice} onChange={(e) => setMinPrice(e.target.value)} />
-        </Field>
+        {unit.min_price_paisa !== null && (
+          <Field label="Minimum price">
+            <MoneyInput
+              symbol={symbol}
+              value={minPrice}
+              disabled={!mayPrice}
+              onChange={(e) => setMinPrice(e.target.value)}
+            />
+          </Field>
+        )}
 
         <Field label="Condition notes" className="col-span-2 md:col-span-3">
           <Textarea

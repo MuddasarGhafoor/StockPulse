@@ -27,9 +27,9 @@ const CONDITIONS: { value: Condition; label: string }[] = [
   { value: "new", label: "New" },
   { value: "open_box", label: "Open box" },
   { value: "refurbished", label: "Refurbished" },
-  { value: "used_a", label: "Used — A grade" },
-  { value: "used_b", label: "Used — B grade" },
-  { value: "used_c", label: "Used — C grade" },
+  { value: "used_a", label: "Used - A grade" },
+  { value: "used_b", label: "Used - B grade" },
+  { value: "used_c", label: "Used - C grade" },
 ];
 
 const STORAGE_TYPES = ["NVMe SSD", "SATA SSD", "HDD", "eMMC"];
@@ -155,7 +155,7 @@ export default function InventoryNewPage() {
   const patch = (key: string, changes: Partial<DraftRow>) =>
     setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...changes } : r)));
 
-  /** Fill a column down from the first row — the usual spreadsheet shortcut. */
+  /** Fill a column down from the first row - the usual spreadsheet shortcut. */
   const fillDown = (field: keyof DraftRow) => {
     setRows((prev) => {
       if (prev.length < 2) return prev;
@@ -265,7 +265,7 @@ export default function InventoryNewPage() {
       <Card className="mb-3">
         <CardHeader
           title="Purchase details"
-          subtitle="Optional — groups these laptops under one supplier bill."
+          subtitle="Optional - groups these laptops under one supplier bill."
           action={
             <label className="flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-muted)]">
               <Checkbox
@@ -750,7 +750,7 @@ function GridCell({ children }: { children: React.ReactNode }) {
   return <td className="border-l border-[var(--border)] p-0">{children}</td>;
 }
 
-/** Full editor for a single row — covers the fields the grid does not show. */
+/** Full editor for a single row - covers the fields the grid does not show. */
 function RowDetailDialog({
   row,
   onClose,

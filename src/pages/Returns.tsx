@@ -60,7 +60,7 @@ export default function ReturnsPage() {
     },
     { key: "date", header: "Date", width: "112px", cell: (r) => formatDate(r.return_date) },
     { key: "customer", header: "Customer", cell: (r) => r.customer_name ?? "Walk-in" },
-    { key: "reason", header: "Reason", cell: (r) => r.reason ?? "—" },
+    { key: "reason", header: "Reason", cell: (r) => r.reason ?? "-" },
     {
       key: "items",
       header: "Items",

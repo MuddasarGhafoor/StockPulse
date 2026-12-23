@@ -1,6 +1,6 @@
 # StockPulse
 
-A desktop laptop-store management system for Pakistani retailers — point of sale,
+A desktop laptop-store management system for Pakistani retailers - point of sale,
 per-unit inventory, reporting and shop accounts, in one offline application.
 
 Built as a **Tauri 2** desktop app: a React/TypeScript interface over a Rust core
@@ -13,11 +13,11 @@ runs entirely offline on a single shop computer; nothing is sent anywhere.
 
 **Point of sale.** A counter-ready sale screen. Search or scan a serial number,
 press Enter to add it, take cash / bank transfer / JazzCash / Easypaisa, and print.
-Change is calculated as you type. Bills must be settled in full — there is no
+Change is calculated as you type. Bills must be settled in full - there is no
 credit ledger by design.
 
 **Per-unit inventory.** Every physical laptop is its own record with its own
-serial, specification, condition, cost, price and warranty — because no two used
+serial, specification, condition, cost, price and warranty - because no two used
 laptops are the same. Adding twenty at once is still fast: fill in what they
 share, generate the rows, then change only what differs (RAM, storage, serial,
 battery health, price) in a spreadsheet-style grid. Any single field of any
@@ -32,7 +32,7 @@ edit is recorded with who changed it and why.
 **Money out.** Expenses by category, and recurring shop bills (rent, electricity,
 internet) with due-date reminders. Paying a bill posts the expense automatically,
 so nothing is counted twice. A shop-maintenance checklist covers the premises
-themselves — AC servicing, wiring, repairs — and recurring tasks reschedule
+themselves - AC servicing, wiring, repairs - and recurring tasks reschedule
 themselves when completed.
 
 **Reports.** Sales by day/month/year, profit by brand / condition / month /
@@ -44,7 +44,7 @@ exports to CSV.
 it is worth, plus cards for anything needing attention: slow-moving stock, unpaid
 bills, damaged units, overdue maintenance.
 
-**Employees — optional.** A shop can run with a single owner account and never see
+**Employees - optional.** A shop can run with a single owner account and never see
 staff features. Switch the module on and you get staff logins, Manager and
 Salesman roles, per-person permission overrides, and "sold by" on every invoice.
 A salesman cannot see purchase costs, profit figures or change prices unless you
@@ -63,11 +63,11 @@ grant it.
   vault is unavailable. Copying the `.db` file to another computer yields nothing.
 - **Portable backups.** Because the live key is machine-bound, backups are
   re-encrypted with a password *you* choose, so they can be restored onto a
-  replacement PC. Keep that password safe — without it, a backup cannot be opened.
+  replacement PC. Keep that password safe - without it, a backup cannot be opened.
 - **Audit trail.** Sign-ins, sales, voids, price changes, stock edits, user
   changes and backups are all recorded with the user and timestamp.
 
-Money is stored as integer paisa throughout — never floating point — so discounts
+Money is stored as integer paisa throughout - never floating point - so discounts
 and tax cannot drift by a rupee.
 
 ---
@@ -87,7 +87,7 @@ and tax cannot drift by a rupee.
 **Why OpenSSL:** SQLCipher needs a crypto provider. StockPulse compiles the
 SQLCipher C sources with MSVC and links them against OpenSSL's **static** crypto
 library, so the shipped `.exe` carries OpenSSL inside it and shop computers need
-no OpenSSL install. Paths are set in [`.cargo/config.toml`](.cargo/config.toml) —
+no OpenSSL install. Paths are set in [`.cargo/config.toml`](.cargo/config.toml) -
 edit them if your OpenSSL lives elsewhere, or set `OPENSSL_DIR` in your shell,
 which takes precedence.
 
@@ -134,8 +134,8 @@ pnpm app:build
 
 Output lands in `src-tauri/target/release/bundle/`:
 
-- `nsis/StockPulse_2.0.0_x64-setup.exe` — the installer to put on a USB stick
-- `msi/StockPulse_2.0.0_x64_en-US.msi` — for deployment tooling
+- `nsis/StockPulse_2.0.0_x64-setup.exe` - the installer to put on a USB stick
+- `msi/StockPulse_2.0.0_x64_en-US.msi` - for deployment tooling
 
 Other useful commands:
 
@@ -151,7 +151,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 The Rust suite covers the parts where a bug costs money:
 
-- **Unit tests** — integer-paisa arithmetic (a percentage of a bill is exact, not
+- **Unit tests** - integer-paisa arithmetic (a percentage of a bill is exact, not
   floating point), Argon2 hashing and verification, and permission resolution
   (an owner can never be locked out; a salesman sees no costs by default).
 - **Integration tests** (`src-tauri/tests/shop_flow.rs`) run the real command
@@ -179,18 +179,18 @@ needs a Windows manifest that only the app binary receives.
 5. Add stock in **Inventory → Add laptops**, and start selling.
 
 Each installation is one independent shop with its own encrypted database,
-branding and settings — the same build can be sold to any number of shops with no
+branding and settings - the same build can be sold to any number of shops with no
 per-shop code changes.
 
 The installer needs no internet connection. The app itself links OpenSSL
 statically, so the only outside pieces it relies on are the Microsoft Visual C++
-runtime and the WebView2 runtime — both already present on Windows 11 and on any
+runtime and the WebView2 runtime - both already present on Windows 11 and on any
 up-to-date Windows 10. The Tauri installer pulls WebView2 in automatically if a
 machine somehow lacks it.
 
 **Tell every shop owner:** take a backup regularly
 (**Settings → Data & backup**) and keep it somewhere other than the shop
-computer. If that computer dies and there is no backup, the data is gone — the
+computer. If that computer dies and there is no backup, the data is gone - the
 encryption is doing its job.
 
 ---
@@ -213,7 +213,7 @@ src/                    React + TypeScript interface
   pages/                One file per screen
 src-tauri/
   src/
-    commands/           Tauri commands — the entire API surface
+    commands/           Tauri commands - the entire API surface
     db/                 Schema migrations, connection, demo data
     security.rs         Argon2 hashing, database key management
     money.rs            Integer-paisa arithmetic
@@ -221,7 +221,7 @@ src-tauri/
 legacy/                 The previous Next.js + MSSQL version, kept for reference
 ```
 
-The Rust side owns every SQL statement and every business rule — pricing,
+The Rust side owns every SQL statement and every business rule - pricing,
 permissions, stock transitions, invoice numbering. The frontend never composes
 SQL, so nothing security-relevant lives in the shipped JavaScript.
 

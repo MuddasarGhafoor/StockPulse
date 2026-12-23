@@ -1,7 +1,7 @@
 import * as React from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
 import type { DamageRow } from "@/lib/types";
@@ -35,6 +35,7 @@ const ACTION_LABELS: Record<string, string> = {
 export default function DamagesPage() {
   const navigate = useNavigate();
   const symbol = useCurrency();
+  const invalidate = useInvalidate();
   const [includeResolved, setIncludeResolved] = React.useState(false);
   const [page, setPage] = React.useState(1);
   const [resolving, setResolving] = React.useState<DamageRow | null>(null);
@@ -42,6 +43,15 @@ export default function DamagesPage() {
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["damages", includeResolved, page],
     queryFn: () => api.listDamages(includeResolved, page, 50),
+  });
+
+  const undo = useMutation({
+    mutationFn: (id: number) => api.undoWriteOff(id),
+    onSuccess: () => {
+      toast.success("Write-off undone. The damage report is open again.");
+      invalidate("damages", "unit", "units", "dashboard");
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Could not undo."),
   });
 
   const openCount = (data?.items ?? []).filter((d) => !d.resolved).length;
@@ -100,7 +110,18 @@ export default function DamagesPage() {
       header: "",
       width: "110px",
       cell: (d) =>
-        d.resolved ? (
+        d.resolved && d.unit_status === "written_off" && d.action === "write_off" ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={(e) => {
+              e.stopPropagation();
+              undo.mutate(d.id);
+            }}
+          >
+            <Undo2 className="h-3.5 w-3.5" /> Undo
+          </Button>
+        ) : d.resolved ? (
           <Badge tone="success">Resolved</Badge>
         ) : (
           <Button
@@ -184,6 +205,7 @@ function ResolveDialog({ damage, onClose }: { damage: DamageRow; onClose: () => 
   const [repairCost, setRepairCost] = React.useState(
     damage.repair_cost_paisa ? String(damage.repair_cost_paisa / 100) : "",
   );
+  const [loss, setLoss] = React.useState("");
 
   const resolve = useMutation({
     mutationFn: () =>
@@ -191,13 +213,14 @@ function ResolveDialog({ damage, onClose }: { damage: DamageRow; onClose: () => 
         damage.id,
         notes.trim() || null,
         backToStock,
-        repairCost ? toPaisa(repairCost) : null,
+        toPaisa(repairCost),
+        !backToStock && loss.trim() ? toPaisa(loss) : null,
       ),
     onSuccess: () => {
       toast.success(
         backToStock ? "Laptop is back on sale." : "Laptop written off and removed from stock.",
       );
-      invalidate("damages", "units", "dashboard");
+      invalidate("damages", "unit", "units", "dashboard");
       onClose();
     },
     onError: (e) => toast.error(e instanceof ApiError ? e.message : "Could not resolve."),
@@ -208,7 +231,7 @@ function ResolveDialog({ damage, onClose }: { damage: DamageRow; onClose: () => 
       open
       onOpenChange={(open) => !open && onClose()}
       title="Resolve damage report"
-      description={`${damage.sku} — ${damage.title}`}
+      description={`${damage.sku} - ${damage.title}`}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
@@ -223,7 +246,11 @@ function ResolveDialog({ damage, onClose }: { damage: DamageRow; onClose: () => 
       <div className="space-y-4">
         <Field
           label="Repair cost spent"
-          hint="Added to this laptop's cost, so profit stays accurate."
+          hint={
+            backToStock
+              ? "Added to this laptop's cost, so profit stays accurate."
+              : "Counted as part of the loss."
+          }
         >
           <MoneyInput
             symbol={symbol}
@@ -241,11 +268,25 @@ function ResolveDialog({ damage, onClose }: { damage: DamageRow; onClose: () => 
           <span>
             <span className="block text-[13px] font-medium">Put it back on sale</span>
             <span className="block text-[12px] text-[var(--text-muted)]">
-              Untick to write the laptop off — it will be removed from sellable stock and counted
+              Untick to write the laptop off - it will be removed from sellable stock and counted
               as a loss.
             </span>
           </span>
         </label>
+
+        {!backToStock && (
+          <Field
+            label="Loss to record"
+            hint="Leave empty to count everything this laptop cost, repairs included."
+          >
+            <MoneyInput
+              symbol={symbol}
+              value={loss}
+              placeholder="Full cost"
+              onChange={(e) => setLoss(e.target.value)}
+            />
+          </Field>
+        )}
 
         <Field label="What was done?">
           <Textarea

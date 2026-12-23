@@ -23,12 +23,13 @@ import {
   Switch,
 } from "@/components/ui";
 import { ConfirmDialog, Dialog, PromptDialog } from "@/components/overlays";
-import { useCurrency, useInvalidate, useSettings } from "@/app/providers";
+import { useCurrency, useInvalidate, useSession, useSettings } from "@/app/providers";
 
 export default function EmployeesPage() {
   const symbol = useCurrency();
   const invalidate = useInvalidate();
   const { data: settings } = useSettings();
+  const { session } = useSession();
 
   const [creating, setCreating] = React.useState(false);
   const [editing, setEditing] = React.useState<UserRow | null>(null);
@@ -52,15 +53,17 @@ export default function EmployeesPage() {
 
   const remove = useMutation({
     mutationFn: (id: number) => api.deleteUser(id),
-    onSuccess: () => {
-      toast.success("Employee removed.");
+    onSuccess: (deleted) => {
+      toast.success(
+        deleted
+          ? "Employee removed."
+          : "Account disabled. It has records in the shop's history, so it was kept.",
+      );
       invalidate("users");
       setDeleting(null);
     },
     onError: (e) => {
-      // The backend disables instead of deleting when there are sales on record.
       toast.error(e instanceof ApiError ? e.message : "Could not remove.");
-      invalidate("users");
       setDeleting(null);
     },
   });
@@ -148,15 +151,17 @@ export default function EmployeesPage() {
                 >
                   <Pencil className="h-3.5 w-3.5" /> Edit
                 </Button>
-                <Button
-                  size="iconSm"
-                  variant="ghost"
-                  title="Reset password"
-                  onClick={() => setResetting(user)}
-                >
-                  <KeyRound className="h-3.5 w-3.5" />
-                </Button>
-                {user.role !== "owner" && (
+                {user.role !== "owner" && user.id !== session?.user_id && (
+                  <Button
+                    size="iconSm"
+                    variant="ghost"
+                    title="Reset password"
+                    onClick={() => setResetting(user)}
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                  </Button>
+                )}
+                {user.role !== "owner" && user.id !== session?.user_id && (
                   <Button
                     size="iconSm"
                     variant="ghost"
@@ -204,7 +209,7 @@ export default function EmployeesPage() {
         loading={remove.isPending}
         message={
           deleting
-            ? `${deleting.full_name} will lose access. If they have sales on record, the account is disabled rather than deleted so invoices keep their history.`
+            ? `${deleting.full_name} will lose access. If they have sales or other records, the account is disabled instead of deleted, so the history keeps their name.`
             : ""
         }
         onConfirm={() => deleting && remove.mutate(deleting.id)}
@@ -216,7 +221,9 @@ export default function EmployeesPage() {
 function EmployeeDialog({ user, onClose }: { user: UserRow | null; onClose: () => void }) {
   const symbol = useCurrency();
   const invalidate = useInvalidate();
+  const { session, can } = useSession();
   const isOwner = user?.role === "owner";
+  const isSelf = !!user && user.id === session?.user_id;
 
   const [form, setForm] = React.useState<UserInput>({
     username: user?.username ?? "",
@@ -237,18 +244,36 @@ function EmployeeDialog({ user, onClose }: { user: UserRow | null; onClose: () =
   const [password, setPassword] = React.useState("");
   const [showPermissions, setShowPermissions] = React.useState(false);
 
-  // Overrides start empty; toggling a switch records only the differences from
-  // the role default, so a later change to role defaults still applies.
-  const [overrides, setOverrides] = React.useState<Record<string, boolean>>({});
+  const { data: defaults } = useQuery({
+    queryKey: ["role-defaults"],
+    queryFn: api.roleDefaults,
+    staleTime: Infinity,
+  });
 
-  const effective = React.useMemo(() => {
-    const base = new Set(user?.permissions ?? []);
-    for (const [key, granted] of Object.entries(overrides)) {
-      if (granted) base.add(key);
-      else base.delete(key);
+  // The boxes ticked for this person. Until something is touched they show the
+  // saved permissions, or the role's own list for a new person or a new role.
+  const [touched, setTouched] = React.useState<Set<string> | null>(null);
+  const roleList = defaults?.[form.role] ?? [];
+  const granted =
+    touched ?? new Set(user && user.role === form.role ? user.permissions : roleList);
+
+  const toggle = (key: string, on: boolean) => {
+    const next = new Set(granted);
+    if (on) next.add(key);
+    else next.delete(key);
+    setTouched(next);
+  };
+
+  // Only the differences from the role are saved, so a later change to what a
+  // role may do still reaches this person.
+  const overrides = (): Record<string, boolean> | null => {
+    if (isOwner || !defaults) return null;
+    const result: Record<string, boolean> = {};
+    for (const key of new Set([...roleList, ...granted])) {
+      if (granted.has(key) !== roleList.includes(key)) result[key] = granted.has(key);
     }
-    return base;
-  }, [user, overrides]);
+    return result;
+  };
 
   const save = useMutation({
     mutationFn: async () => {
@@ -263,7 +288,7 @@ function EmployeeDialog({ user, onClose }: { user: UserRow | null; onClose: () =
         address: form.address?.trim() || null,
         city: form.city?.trim() || null,
         position: form.position?.trim() || null,
-        permission_overrides: Object.keys(overrides).length > 0 ? overrides : null,
+        permission_overrides: overrides(),
       };
       if (user) await api.updateUser(user.id, payload);
       else await api.createUser(payload);
@@ -322,11 +347,18 @@ function EmployeeDialog({ user, onClose }: { user: UserRow | null; onClose: () =
             <Field
               label={user ? "New password" : "Password"}
               required={!user}
-              hint={user ? "Leave blank to keep the current one." : undefined}
+              hint={
+                isSelf
+                  ? "Change your own password from My account."
+                  : user
+                    ? "Leave blank to keep the current one."
+                    : "They choose their own at the first sign-in."
+              }
             >
               <Input
                 type="password"
                 value={password}
+                disabled={isSelf}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="new-password"
               />
@@ -334,7 +366,11 @@ function EmployeeDialog({ user, onClose }: { user: UserRow | null; onClose: () =
             <Field label="Role" required>
               <Select
                 value={form.role}
-                onChange={(e) => setForm({ ...form, role: e.target.value as Role })}
+                disabled={isSelf}
+                onChange={(e) => {
+                  setForm({ ...form, role: e.target.value as Role });
+                  setTouched(null);
+                }}
               >
                 <option value="salesman">Salesman</option>
                 <option value="manager">Manager</option>
@@ -399,13 +435,14 @@ function EmployeeDialog({ user, onClose }: { user: UserRow | null; onClose: () =
             </div>
             <Switch
               checked={form.is_active}
+              disabled={isSelf}
               onCheckedChange={(v) => setForm({ ...form, is_active: v })}
             />
           </div>
         )}
       </div>
 
-      {!isOwner && user && (
+      {!isOwner && (
         <div className="mt-4">
           <button
             onClick={() => setShowPermissions((v) => !v)}
@@ -422,8 +459,9 @@ function EmployeeDialog({ user, onClose }: { user: UserRow | null; onClose: () =
           {showPermissions && (
             <div className="mt-2 space-y-4 rounded-lg border border-[var(--border)] p-3">
               <p className="text-[12px] text-[var(--text-muted)]">
-                These start from the role's defaults. Anything you change here applies to this
-                person only.
+                {isSelf
+                  ? "Only the owner can change what you are allowed to do."
+                  : "These start from the role's defaults. Anything you change here applies to this person only."}
               </p>
               {PERMISSION_GROUPS.map((group) => (
                 <div key={group.group}>
@@ -438,10 +476,9 @@ function EmployeeDialog({ user, onClose }: { user: UserRow | null; onClose: () =
                       >
                         <Checkbox
                           className="mt-0.5"
-                          checked={effective.has(item.key)}
-                          onChange={(e) =>
-                            setOverrides((prev) => ({ ...prev, [item.key]: e.target.checked }))
-                          }
+                          checked={granted.has(item.key)}
+                          disabled={isSelf || !can(item.key)}
+                          onChange={(e) => toggle(item.key, e.target.checked)}
                         />
                         <span>
                           <span className="block font-medium">{item.label}</span>

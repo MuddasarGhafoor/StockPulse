@@ -55,7 +55,7 @@ export default function PrintInvoicePage() {
         }
       `}</style>
 
-      {/* Toolbar — never printed */}
+      {/* Toolbar - never printed */}
       <div className="no-print sticky top-0 z-10 flex items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2.5">
         <Button variant="ghost" onClick={() => navigate(`/sales/${sale.id}`)}>
           <ArrowLeft className="h-4 w-4" /> Back
@@ -189,13 +189,13 @@ function A4Invoice({ sale, settings }: { sale: SaleDetail; settings: ShopSetting
                 </div>
               </td>
               <td style={{ ...td, fontFamily: "monospace", fontSize: "8.5pt" }}>
-                {item.serial_no ?? "—"}
+                {item.serial_no ?? "-"}
               </td>
               <td style={{ ...td, textAlign: "right" }}>
                 {formatMoney(item.unit_price_paisa, { symbol })}
               </td>
               <td style={{ ...td, textAlign: "right" }}>
-                {item.discount_paisa > 0 ? formatMoney(item.discount_paisa, { symbol }) : "—"}
+                {item.discount_paisa > 0 ? formatMoney(item.discount_paisa, { symbol }) : "-"}
               </td>
               <td style={{ ...td, textAlign: "right", fontWeight: 600 }}>
                 {formatMoney(item.line_total_paisa, { symbol })}
@@ -213,7 +213,7 @@ function A4Invoice({ sale, settings }: { sale: SaleDetail; settings: ShopSetting
             {sale.discount_paisa > 0 && (
               <TotalRow
                 label="Bill discount"
-                value={`− ${formatMoney(sale.discount_paisa, { symbol })}`}
+                value={`- ${formatMoney(sale.discount_paisa, { symbol })}`}
               />
             )}
             {sale.tax_paisa > 0 && (
@@ -356,7 +356,7 @@ function ThermalReceipt({ sale, settings }: { sale: SaleDetail; settings: ShopSe
           <div style={{ display: "flex", justifyContent: "space-between" }}>
             <span style={{ fontSize: "8pt" }}>
               {item.discount_paisa > 0
-                ? `${formatMoney(item.unit_price_paisa, { symbol })} − ${formatMoney(
+                ? `${formatMoney(item.unit_price_paisa, { symbol })} - ${formatMoney(
                     item.discount_paisa,
                     { symbol },
                   )}`

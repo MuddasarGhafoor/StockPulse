@@ -45,7 +45,7 @@ const CATALOG: &[Spec] = &[
 
 const LOCATIONS: &[&str] = &["Counter", "Rack A", "Rack B", "Store Room", "Display"];
 const SUPPLIERS: &[&str] = &[
-    "Hafeez Centre — Al-Madina Computers",
+    "Hafeez Centre - Al-Madina Computers",
     "Hall Road Traders",
     "Karachi Electronics Market",
     "Imported Lot (Dubai)",
@@ -98,7 +98,7 @@ pub fn seed_demo(conn: &mut Connection, user_id: i64) -> AppResult<String> {
     for batch_index in 0..4 {
         let days_ago = 150 - batch_index * 35;
         let purchase_date: String = tx.query_row(
-            "SELECT date('now', '-' || ?1 || ' days')",
+            "SELECT date('now', 'localtime', '-' || ?1 || ' days')",
             params![days_ago],
             |r| r.get(0),
         )?;
@@ -212,6 +212,11 @@ pub fn seed_demo(conn: &mut Connection, user_id: i64) -> AppResult<String> {
         }
     }
 
+    tx.execute(
+        "UPDATE shop_settings SET batch_next_number = ?1 WHERE id = 1",
+        params![batch_ids.len() as i64 + 1],
+    )?;
+
     // ---- Sales over the last ~90 days --------------------------------------
     let mut sold = 0usize;
     let mut invoice_seq: i64 = tx.query_row(
@@ -237,7 +242,7 @@ pub fn seed_demo(conn: &mut Connection, user_id: i64) -> AppResult<String> {
         let (unit_id, cost, price) = unit_ids[i];
         let days_ago = rng.below(90) as i64;
         let sale_date: String = tx.query_row(
-            "SELECT date('now', '-' || ?1 || ' days')",
+            "SELECT date('now', 'localtime', '-' || ?1 || ' days')",
             params![days_ago],
             |r| r.get(0),
         )?;
@@ -310,7 +315,7 @@ pub fn seed_demo(conn: &mut Connection, user_id: i64) -> AppResult<String> {
             "INSERT INTO damages
                 (unit_id, reported_date, damage_type, severity, description,
                  estimated_loss_paisa, action, reported_by, created_at)
-             VALUES (?1, date('now', '-12 days'), 'Physical', 'major',
+             VALUES (?1, date('now', 'localtime', '-12 days'), 'Physical', 'major',
                      'Screen cracked while moving stock in the store room.',
                      ?2, 'repair', ?3, ?4)",
             params![unit_id, cost / 4, user_id, now],
@@ -340,7 +345,7 @@ pub fn seed_demo(conn: &mut Connection, user_id: i64) -> AppResult<String> {
                 )
                 .ok();
             let date: String = tx.query_row(
-                "SELECT date('now', 'start of month', '-' || ?1 || ' months', '+4 days')",
+                "SELECT date('now', 'localtime', 'start of month', '-' || ?1 || ' months', '+4 days')",
                 params![month_offset],
                 |r| r.get(0),
             )?;
@@ -358,15 +363,15 @@ pub fn seed_demo(conn: &mut Connection, user_id: i64) -> AppResult<String> {
     tx.execute(
         "INSERT INTO bills (title, bill_type, provider, period, due_date, amount_paisa,
                             is_recurring, recur_day, created_at, updated_at)
-         VALUES ('Shop Rent', 'Rent', 'Landlord', strftime('%Y-%m','now'),
-                 date('now', '+5 days'), 85000000, 1, 5, ?1, ?1)",
+         VALUES ('Shop Rent', 'Rent', 'Landlord', strftime('%Y-%m', 'now', 'localtime'),
+                 date('now', 'localtime', '+5 days'), 8500000, 1, 5, ?1, ?1)",
         params![now],
     )?;
     tx.execute(
         "INSERT INTO bills (title, bill_type, provider, period, due_date, amount_paisa,
                             is_recurring, recur_day, created_at, updated_at)
-         VALUES ('Electricity Bill', 'Electricity', 'K-Electric', strftime('%Y-%m','now'),
-                 date('now', '-2 days'), 2650000, 1, 20, ?1, ?1)",
+         VALUES ('Electricity Bill', 'Electricity', 'K-Electric', strftime('%Y-%m', 'now', 'localtime'),
+                 date('now', 'localtime', '-2 days'), 2650000, 1, 20, ?1, ?1)",
         params![now],
     )?;
 
@@ -375,13 +380,13 @@ pub fn seed_demo(conn: &mut Connection, user_id: i64) -> AppResult<String> {
         "INSERT INTO maintenance_tasks (title, description, due_date, priority, is_recurring,
                                         recur_days, created_at)
          VALUES ('AC servicing', 'Get the shop air conditioner serviced before summer.',
-                 date('now', '+10 days'), 'normal', 1, 180, ?1)",
+                 date('now', 'localtime', '+10 days'), 'normal', 1, 180, ?1)",
         params![now],
     )?;
     tx.execute(
         "INSERT INTO maintenance_tasks (title, description, due_date, priority, created_at)
          VALUES ('Fix display counter light', 'Tube light above the display counter is flickering.',
-                 date('now', '-3 days'), 'high', ?1)",
+                 date('now', 'localtime', '-3 days'), 'high', ?1)",
         params![now],
     )?;
 
@@ -399,7 +404,7 @@ pub fn seed_demo(conn: &mut Connection, user_id: i64) -> AppResult<String> {
 /// user accounts and reference lists intact.
 pub fn wipe_all_data(conn: &mut Connection) -> AppResult<()> {
     let tx = conn.transaction()?;
-    // Children before parents — foreign keys are enforced.
+    // Children before parents - foreign keys are enforced.
     for table in [
         "return_items",
         "sale_returns",

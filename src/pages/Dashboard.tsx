@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { formatMoney, formatMoneyShort } from "@/lib/money";
-import { formatDate } from "@/lib/utils";
+import { formatDate, todayISO } from "@/lib/utils";
 import { perm } from "@/lib/permissions";
 import {
   Button,
@@ -81,7 +81,7 @@ export default function DashboardPage() {
     <div className="p-5">
       <PageHeader
         title={`${greeting}${firstName ? `, ${firstName}` : ""}`}
-        description={`Here is how ${formatDate(new Date().toISOString().slice(0, 10))} is going.`}
+        description={`Here is how ${formatDate(todayISO())} is going.`}
         actions={
           <Button variant="secondary" onClick={() => navigate("/reports")}>
             <TrendingUp className="h-4 w-4" /> Reports
@@ -149,7 +149,7 @@ export default function DashboardPage() {
               tone="warning"
               label="Slow-moving stock"
               value={`${data.dead_stock_count} laptop${data.dead_stock_count === 1 ? "" : "s"}`}
-              hint="Sitting too long — consider a price change"
+              hint="Sitting too long - consider a price change"
               onClick={() => navigate("/inventory?sort=age")}
             />
           )}
@@ -189,7 +189,7 @@ export default function DashboardPage() {
       <div className="mt-3 grid gap-3 lg:grid-cols-3">
         {/* Sales trend */}
         <Card className="lg:col-span-2">
-          <CardHeader title="Sales — last 14 days" subtitle="Daily totals" />
+          <CardHeader title="Sales - last 14 days" subtitle="Daily totals" />
           <div className="h-64 p-3">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={trend} margin={{ top: 6, right: 6, left: 0, bottom: 0 }}>

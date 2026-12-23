@@ -155,7 +155,7 @@ export function useSession() {
   return ctx;
 }
 
-/** Shop settings, cached — read constantly for currency and print options. */
+/** Shop settings, cached - read constantly for currency and print options. */
 export function useSettings() {
   const { session } = useSession();
   return useQuery<ShopSettings>({

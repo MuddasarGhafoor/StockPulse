@@ -188,10 +188,11 @@ function SalesReport({
 
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Stat label="Total sales" value={formatMoney(data.total_paisa, { symbol })} tone="accent" />
         <Stat label="Invoices" value={data.count} />
         <Stat label="Average sale" value={formatMoney(average, { symbol })} />
+        <Stat label="Refunds" value={formatMoney(data.refunds_paisa, { symbol })} tone="warning" />
         {showProfit && (
           <Stat
             label="Total profit"
@@ -224,7 +225,16 @@ function SalesReport({
                 onClick={() =>
                   downloadCsv(
                     `sales-report-${from}-to-${to}`,
-                    ["Period", "Invoices", "Subtotal", "Discount", "Tax", "Total", "Profit"],
+                    [
+                      "Period",
+                      "Invoices",
+                      "Subtotal",
+                      "Discount",
+                      "Tax",
+                      "Total",
+                      "Refunds",
+                      ...(showProfit ? ["Profit"] : []),
+                    ],
                     data.rows.map((r) => [
                       r.period,
                       r.count,
@@ -232,7 +242,8 @@ function SalesReport({
                       r.discount_paisa / 100,
                       r.tax_paisa / 100,
                       r.total_paisa / 100,
-                      (r.profit_paisa ?? 0) / 100,
+                      r.refunds_paisa / 100,
+                      ...(showProfit ? [(r.profit_paisa ?? 0) / 100] : []),
                     ]),
                   )
                 }
@@ -353,6 +364,7 @@ function ProfitReport({ from, to, symbol }: { from: string; to: string; symbol: 
     <Card>
       <CardHeader
         title="Profit breakdown"
+        subtitle="After bill discounts, without tax. Returned laptops are left out."
         action={
           <div className="flex items-center gap-2">
             <Select
@@ -408,7 +420,7 @@ function InventoryReport({ symbol, showCost }: { symbol: string; showCost: boole
   if (isLoading) return <LoadingBlock />;
   if (!data) return null;
 
-  const potentialProfit = data.total_retail_paisa - data.total_cost_paisa;
+  const potentialProfit = data.total_retail_paisa - (data.total_cost_paisa ?? 0);
 
   return (
     <div className="space-y-3">
@@ -524,8 +536,13 @@ function InventoryReport({ symbol, showCost }: { symbol: string; showCost: boole
               onClick={() =>
                 downloadCsv(
                   "stock-by-brand",
-                  ["Brand", "Units", "Cost value", "Retail value"],
-                  data.by_brand.map(([b, c, cost, retail]) => [b, c, cost / 100, retail / 100]),
+                  ["Brand", "Units", ...(showCost ? ["Cost value"] : []), "Retail value"],
+                  data.by_brand.map(([b, c, cost, retail]) => [
+                    b,
+                    c,
+                    ...(showCost ? [(cost ?? 0) / 100] : []),
+                    retail / 100,
+                  ]),
                 )
               }
             >
@@ -681,11 +698,11 @@ function ProfitLossReport({ from, to, symbol }: { from: string; to: string; symb
                   ["Line", "Amount"],
                   [
                     ["Revenue (excluding tax)", data.revenue_paisa / 100],
+                    ["Refunds (excluding tax)", -data.refunds_paisa / 100],
                     ["Cost of goods sold", -data.cogs_paisa / 100],
                     ["Gross profit", data.gross_profit_paisa / 100],
-                    ["Refunds", -data.refunds_paisa / 100],
                     ...data.expenses_by_category.map(
-                      ([c, amount]) => [`Expense — ${c}`, -amount / 100] as [string, number],
+                      ([c, amount]) => [`Expense - ${c}`, -amount / 100] as [string, number],
                     ),
                     ["Written-off stock", -data.damage_losses_paisa / 100],
                     ["Net profit", data.net_profit_paisa / 100],
@@ -701,9 +718,14 @@ function ProfitLossReport({ from, to, symbol }: { from: string; to: string; symb
           <table className="w-full text-[13px]">
             <tbody>
               <PLRow label="Sales revenue" note="Excluding sales tax collected" value={data.revenue_paisa} symbol={symbol} />
-              <PLRow label="Cost of goods sold" value={-data.cogs_paisa} symbol={symbol} />
-              <PLRow label="Gross profit" value={data.gross_profit_paisa} symbol={symbol} bold border />
               <PLRow label="Refunds to customers" value={-data.refunds_paisa} symbol={symbol} />
+              <PLRow
+                label="Cost of goods sold"
+                note="Laptops that came back are not counted"
+                value={-data.cogs_paisa}
+                symbol={symbol}
+              />
+              <PLRow label="Gross profit" value={data.gross_profit_paisa} symbol={symbol} bold border />
               {data.expenses_by_category.map(([category, amount]) => (
                 <PLRow key={category} label={category} value={-amount} symbol={symbol} indent />
               ))}

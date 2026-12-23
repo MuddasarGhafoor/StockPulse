@@ -103,7 +103,7 @@ impl Role {
         }
     }
 
-    fn defaults(&self) -> &'static [&'static str] {
+    pub fn defaults(&self) -> &'static [&'static str] {
         match self {
             Role::Owner => perm::ALL,
             Role::Manager => perm::MANAGER,
@@ -147,6 +147,9 @@ pub struct Session {
     pub full_name: String,
     pub role: Role,
     pub permissions: Vec<String>,
+    /// Signed in with a password someone else chose. Nothing else works until
+    /// it is replaced.
+    pub must_change_password: bool,
 }
 
 impl Session {
@@ -180,7 +183,17 @@ impl AppState {
         }
     }
 
+    /// The signed-in user, allowed to use the app.
     pub fn current_session(&self) -> AppResult<Session> {
+        let session = self.signed_in()?;
+        if session.must_change_password {
+            return Err(AppError::PasswordChangeRequired);
+        }
+        Ok(session)
+    }
+
+    /// The signed-in user, even if they still have to choose a password.
+    pub fn signed_in(&self) -> AppResult<Session> {
         self.session
             .lock()
             .map_err(|_| AppError::internal("session lock poisoned"))?

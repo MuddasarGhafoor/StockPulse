@@ -10,7 +10,7 @@ use crate::db::{self, now_iso};
 use crate::error::{map_unique, AppError, AppResult};
 use crate::money::Paisa;
 use crate::security;
-use crate::state::{effective_permissions, perm, AppState, Role};
+use crate::state::{effective_permissions, perm, AppState, Role, Session};
 use crate::with_db;
 
 // ---------------------------------------------------------------------------
@@ -55,9 +55,23 @@ pub struct UserInput {
     pub permission_overrides: Option<std::collections::HashMap<String, bool>>,
 }
 
+/// What each role may do before any per-person changes, for the permission
+/// editor. The lists live only here, so the screen can never disagree.
+#[tauri::command]
+pub fn role_defaults() -> std::collections::HashMap<&'static str, Vec<&'static str>> {
+    [Role::Owner, Role::Manager, Role::Salesman]
+        .iter()
+        .map(|role| (role.as_str(), role.defaults().to_vec()))
+        .collect()
+}
+
 #[tauri::command]
 pub fn list_users(state: State<'_, AppState>) -> AppResult<Vec<UserRow>> {
-    ensure_db_open(&state)?;
+    list_users_impl(&state)
+}
+
+pub fn list_users_impl(state: &AppState) -> AppResult<Vec<UserRow>> {
+    ensure_db_open(state)?;
     state.current_session()?.require(perm::EMPLOYEES_MANAGE)?;
 
     with_db!(state, |conn| {
@@ -117,11 +131,53 @@ fn validate_user(input: &UserInput) -> AppResult<Role> {
     Ok(role)
 }
 
+/// Someone who manages staff without being the owner must not be able to raise
+/// anybody, themselves included, above their own level.
+fn check_can_grant(session: &Session, before: &[String], after: &[String]) -> AppResult<()> {
+    if session.role != Role::Owner
+        && after.iter().any(|p| !before.contains(p) && !session.can(p))
+    {
+        return Err(AppError::validation(
+            "You can only give permissions that you have yourself.",
+        ));
+    }
+    Ok(())
+}
+
+/// The target's role and permissions, once it is clear the signed-in person is
+/// allowed to manage that account.
+fn manageable_user(
+    conn: &rusqlite::Connection,
+    session: &Session,
+    id: i64,
+) -> AppResult<(Role, Vec<String>)> {
+    let row: Option<(String, Option<String>)> = conn
+        .query_row(
+            "SELECT role, permissions_json FROM users WHERE id = ?1",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let (role, overrides) = db::require_found(row, "User")?;
+    let role = Role::parse(&role)?;
+    let permissions = effective_permissions(role, overrides.as_deref());
+    if session.role != Role::Owner && permissions.iter().any(|p| !session.can(p)) {
+        return Err(AppError::validation(
+            "This person has more access than you, so only the owner can change the account.",
+        ));
+    }
+    Ok((role, permissions))
+}
+
 #[tauri::command]
 pub fn create_user(state: State<'_, AppState>, input: UserInput) -> AppResult<i64> {
+    create_user_impl(&state, input)
+}
+
+pub fn create_user_impl(state: &AppState, input: UserInput) -> AppResult<i64> {
     let session = state.current_session()?;
     session.require(perm::EMPLOYEES_MANAGE)?;
-    validate_user(&input)?;
+    let role = validate_user(&input)?;
 
     let password = input
         .password
@@ -135,6 +191,7 @@ pub fn create_user(state: State<'_, AppState>, input: UserInput) -> AppResult<i6
         .as_ref()
         .map(serde_json::to_string)
         .transpose()?;
+    check_can_grant(&session, &[], &effective_permissions(role, overrides.as_deref()))?;
 
     with_db!(state, |conn| {
         let now = now_iso();
@@ -182,26 +239,32 @@ pub fn create_user(state: State<'_, AppState>, input: UserInput) -> AppResult<i6
 
 #[tauri::command]
 pub fn update_user(state: State<'_, AppState>, id: i64, input: UserInput) -> AppResult<()> {
+    update_user_impl(&state, id, input)
+}
+
+pub fn update_user_impl(state: &AppState, id: i64, input: UserInput) -> AppResult<()> {
     let session = state.current_session()?;
     session.require(perm::EMPLOYEES_MANAGE)?;
 
-    let overrides = input
-        .permission_overrides
-        .as_ref()
-        .map(serde_json::to_string)
-        .transpose()?;
+    let new_hash = match input.password.as_deref().filter(|p| !p.is_empty()) {
+        Some(_) if id == session.user_id => {
+            return Err(AppError::validation(
+                "Change your own password from My account.",
+            ))
+        }
+        Some(password) => {
+            security::validate_password_strength(password)?;
+            Some(security::hash_password(password)?)
+        }
+        None => None,
+    };
 
     with_db!(state, |conn| {
-        let role_now: Option<String> = conn
-            .query_row("SELECT role FROM users WHERE id = ?1", params![id], |r| {
-                r.get(0)
-            })
-            .optional()?;
-        let role_now = db::require_found(role_now, "User")?;
+        let (role_now, before) = manageable_user(conn, &session, id)?;
 
-        // The owner account keeps its role and stays enabled — otherwise a shop
+        // The owner account keeps its role and stays enabled - otherwise a shop
         // could lock itself out of its own data.
-        if role_now == "owner" {
+        if role_now == Role::Owner {
             if input.full_name.trim().is_empty() {
                 return Err(AppError::validation("Full name is required."));
             }
@@ -221,8 +284,29 @@ pub fn update_user(state: State<'_, AppState>, id: i64, input: UserInput) -> App
             return Ok(());
         }
 
-        validate_user(&input)?;
-        conn.execute(
+        let role = validate_user(&input)?;
+        // No list sent means "leave the permissions as they are".
+        let overrides: Option<String> = match &input.permission_overrides {
+            Some(map) => Some(serde_json::to_string(map)?),
+            None => conn.query_row(
+                "SELECT permissions_json FROM users WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )?,
+        };
+        let after = effective_permissions(role, overrides.as_deref());
+        check_can_grant(&session, &before, &after)?;
+        if id == session.user_id {
+            let same = before.len() == after.len() && before.iter().all(|p| after.contains(p));
+            if role != role_now || !same || !input.is_active {
+                return Err(AppError::validation(
+                    "You cannot change your own role, permissions or access.",
+                ));
+            }
+        }
+
+        let tx = conn.transaction()?;
+        tx.execute(
             "UPDATE users SET username = ?1, full_name = ?2, role = ?3, phone = ?4, cnic = ?5,
                 address = ?6, city = ?7, position = ?8, salary_paisa = ?9, hire_date = ?10,
                 is_active = ?11, permissions_json = ?12, updated_at = ?13
@@ -245,6 +329,13 @@ pub fn update_user(state: State<'_, AppState>, id: i64, input: UserInput) -> App
             ],
         )
         .map_err(|e| map_unique(e, "That username is already taken."))?;
+        if let Some(hash) = &new_hash {
+            tx.execute(
+                "UPDATE users SET password_hash = ?1, must_change_password = 1 WHERE id = ?2",
+                params![hash, id],
+            )?;
+        }
+        tx.commit()?;
 
         audit(conn, Some(&session), "user.update", "user", Some(id), None);
         Ok(())
@@ -257,20 +348,31 @@ pub fn reset_user_password(
     id: i64,
     new_password: String,
 ) -> AppResult<()> {
+    reset_user_password_impl(&state, id, new_password)
+}
+
+pub fn reset_user_password_impl(
+    state: &AppState,
+    id: i64,
+    new_password: String,
+) -> AppResult<()> {
     let session = state.current_session()?;
     session.require(perm::EMPLOYEES_MANAGE)?;
+    if id == session.user_id {
+        return Err(AppError::validation(
+            "Change your own password from My account.",
+        ));
+    }
     security::validate_password_strength(&new_password)?;
     let hash = security::hash_password(&new_password)?;
 
     with_db!(state, |conn| {
-        let changed = conn.execute(
+        manageable_user(conn, &session, id)?;
+        conn.execute(
             "UPDATE users SET password_hash = ?1, must_change_password = 1, updated_at = ?2
              WHERE id = ?3",
             params![hash, now_iso(), id],
         )?;
-        if changed == 0 {
-            return Err(AppError::not_found("User was not found."));
-        }
         audit(
             conn,
             Some(&session),
@@ -283,8 +385,14 @@ pub fn reset_user_password(
     })
 }
 
+/// Remove an account. Returns false when it was disabled instead, because the
+/// person already appears on sales or other records that must keep their name.
 #[tauri::command]
-pub fn delete_user(state: State<'_, AppState>, id: i64) -> AppResult<()> {
+pub fn delete_user(state: State<'_, AppState>, id: i64) -> AppResult<bool> {
+    delete_user_impl(&state, id)
+}
+
+pub fn delete_user_impl(state: &AppState, id: i64) -> AppResult<bool> {
     let session = state.current_session()?;
     session.require(perm::EMPLOYEES_MANAGE)?;
     if session.user_id == id {
@@ -292,37 +400,28 @@ pub fn delete_user(state: State<'_, AppState>, id: i64) -> AppResult<()> {
     }
 
     with_db!(state, |conn| {
-        let role: Option<String> = conn
-            .query_row("SELECT role FROM users WHERE id = ?1", params![id], |r| {
-                r.get(0)
-            })
-            .optional()?;
-        let role = db::require_found(role, "User")?;
-        if role == "owner" {
+        let (role, _) = manageable_user(conn, &session, id)?;
+        if role == Role::Owner {
             return Err(AppError::validation("The owner account cannot be deleted."));
         }
 
-        // Staff who have sold something are deactivated instead of deleted, so
-        // past invoices keep showing who made the sale.
-        let sales: i64 = conn.query_row(
-            "SELECT count(*) FROM sales WHERE sold_by = ?1",
-            params![id],
-            |r| r.get(0),
-        )?;
-        if sales > 0 {
-            conn.execute(
-                "UPDATE users SET is_active = 0, updated_at = ?1 WHERE id = ?2",
-                params![now_iso(), id],
-            )?;
-            audit(conn, Some(&session), "user.deactivate", "user", Some(id), None);
-            return Err(AppError::conflict(format!(
-                "This person has {sales} sale(s) on record, so the account was disabled instead of deleted."
-            )));
+        // Every table that names a user has a foreign key to it, so the
+        // database itself knows whether anything still points at this person.
+        match conn.execute("DELETE FROM users WHERE id = ?1", params![id]) {
+            Ok(_) => {
+                audit(conn, Some(&session), "user.delete", "user", Some(id), None);
+                Ok(true)
+            }
+            Err(e) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) => {
+                conn.execute(
+                    "UPDATE users SET is_active = 0, updated_at = ?1 WHERE id = ?2",
+                    params![now_iso(), id],
+                )?;
+                audit(conn, Some(&session), "user.deactivate", "user", Some(id), None);
+                Ok(false)
+            }
+            Err(e) => Err(e.into()),
         }
-
-        conn.execute("DELETE FROM users WHERE id = ?1", params![id])?;
-        audit(conn, Some(&session), "user.delete", "user", Some(id), None);
-        Ok(())
     })
 }
 
@@ -388,6 +487,14 @@ pub fn create_backup(
     destination: String,
     password: String,
 ) -> AppResult<String> {
+    create_backup_impl(&state, destination, password)
+}
+
+pub fn create_backup_impl(
+    state: &AppState,
+    destination: String,
+    password: String,
+) -> AppResult<String> {
     let session = state.current_session()?;
     session.require(perm::BACKUP_MANAGE)?;
     if password.chars().count() < 6 {
@@ -399,6 +506,16 @@ pub fn create_backup(
     let dest = PathBuf::from(&destination);
     if dest.parent().map(|p| !p.exists()).unwrap_or(false) {
         return Err(AppError::validation("That folder does not exist."));
+    }
+    // Saving over the live database would destroy the very data being backed up.
+    let same_folder = match (dest.parent().map(|p| p.canonicalize()), state.data_dir.canonicalize()) {
+        (Some(Ok(folder)), Ok(data)) => folder == data,
+        _ => false,
+    };
+    if same_folder {
+        return Err(AppError::validation(
+            "Choose a folder outside StockPulse's own data folder.",
+        ));
     }
 
     with_db!(state, |conn| {
@@ -423,10 +540,19 @@ pub fn restore_backup(
     source: String,
     password: String,
 ) -> AppResult<()> {
+    restore_backup_impl(&state, source, password)
+}
+
+pub fn restore_backup_impl(state: &AppState, source: String, password: String) -> AppResult<()> {
     let session = state.current_session()?;
     session.require(perm::BACKUP_MANAGE)?;
+    replace_with_backup(state, &source, &password)
+}
 
-    let src = PathBuf::from(&source);
+/// Swap the backup in, reopen the database and sign everyone out. If the
+/// restored copy cannot be opened, the previous data goes back.
+fn replace_with_backup(state: &AppState, source: &str, password: &str) -> AppResult<()> {
+    let src = PathBuf::from(source);
     if !src.exists() {
         return Err(AppError::validation("That backup file does not exist."));
     }
@@ -443,15 +569,26 @@ pub fn restore_backup(
         *guard = None;
     }
 
-    let result = db::import_encrypted_copy(&live_path, &src, &password, &key);
+    let previous = match db::import_encrypted_copy(&live_path, &src, password, &key) {
+        Ok(previous) => previous,
+        Err(e) => {
+            // Nothing was replaced, so reopen what was there before.
+            let _ = ensure_db_open(state);
+            return Err(e);
+        }
+    };
 
-    // Whether or not it worked, reopen so the app is usable again.
-    let reopened = crate::commands::setup::ensure_db_open(&state);
-    result?;
-    reopened?;
+    if let Err(e) = ensure_db_open(state) {
+        previous.put_back()?;
+        ensure_db_open(state)?;
+        return Err(e);
+    }
 
     state.set_session(None)?;
-    Ok(())
+    with_db!(state, |conn| {
+        audit(conn, None, "backup.restore", "database", None, Some(source.to_string()));
+        Ok(())
+    })
 }
 
 // ---------------------------------------------------------------------------

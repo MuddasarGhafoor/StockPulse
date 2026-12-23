@@ -33,6 +33,7 @@ export interface Session {
   full_name: string;
   role: Role;
   permissions: string[];
+  must_change_password: boolean;
 }
 
 export interface AppStatus {
@@ -194,7 +195,7 @@ export interface BatchRow {
   supplier_name: string | null;
   bill_no: string | null;
   unit_count: number;
-  total_cost_paisa: number;
+  total_cost_paisa: number | null;
   notes: string | null;
 }
 
@@ -288,6 +289,8 @@ export interface SaleItemDetail {
   warranty_days: number;
   warranty_until: string | null;
   is_returned: boolean;
+  /** What was paid for this item after the bill discount and tax. */
+  refund_value_paisa: number;
 }
 
 export interface SaleDetail extends SaleRow {
@@ -295,6 +298,7 @@ export interface SaleDetail extends SaleRow {
   change_paisa: number;
   payment_reference: string | null;
   notes: string | null;
+  refunded_paisa: number;
   items: SaleItemDetail[];
 }
 
@@ -470,12 +474,14 @@ export interface PeriodRow {
   discount_paisa: number;
   tax_paisa: number;
   total_paisa: number;
+  refunds_paisa: number;
   profit_paisa: number | null;
 }
 
 export interface SalesReport {
   rows: PeriodRow[];
   total_paisa: number;
+  refunds_paisa: number;
   count: number;
   by_payment_method: [string, number, number][];
 }
@@ -490,12 +496,12 @@ export interface ProfitRow {
 }
 
 export interface InventoryReport {
-  by_brand: [string, number, number, number][];
+  by_brand: [string, number, number | null, number][];
   by_condition: [string, number, number][];
   by_status: [string, number][];
   aging: [string, number, number][];
   total_units: number;
-  total_cost_paisa: number;
+  total_cost_paisa: number | null;
   total_retail_paisa: number;
 }
 

@@ -82,7 +82,7 @@ export default function ExpensesPage() {
       header: "Description",
       cell: (e) => (
         <div className="min-w-0">
-          <p className="truncate">{e.description ?? "—"}</p>
+          <p className="truncate">{e.description ?? "-"}</p>
           {e.payee && <p className="truncate text-[11px] text-[var(--text-subtle)]">{e.payee}</p>}
         </div>
       ),
@@ -265,7 +265,7 @@ export default function ExpensesPage() {
         loading={remove.isPending}
         message={
           deleting
-            ? `${deleting.description ?? "This expense"} — ${formatMoney(deleting.amount_paisa, { symbol })}`
+            ? `${deleting.description ?? "This expense"} - ${formatMoney(deleting.amount_paisa, { symbol })}`
             : ""
         }
         onConfirm={() => deleting && remove.mutate(deleting.id)}

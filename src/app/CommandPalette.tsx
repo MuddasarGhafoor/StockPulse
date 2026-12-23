@@ -56,7 +56,7 @@ export function CommandPalette({
     }
   }, [open]);
 
-  // Debounced lookup — the database is local, so 150ms feels instant.
+  // Debounced lookup - the database is local, so 150ms feels instant.
   React.useEffect(() => {
     if (term.trim().length < 2) {
       setHits([]);

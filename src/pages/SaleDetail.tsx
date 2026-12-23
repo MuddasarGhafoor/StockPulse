@@ -139,7 +139,7 @@ export default function SaleDetailPage() {
               {sale.discount_paisa > 0 && (
                 <Row
                   label="Bill discount"
-                  value={`− ${formatMoney(sale.discount_paisa, { symbol })}`}
+                  value={`- ${formatMoney(sale.discount_paisa, { symbol })}`}
                 />
               )}
               {sale.tax_paisa > 0 && (
@@ -154,6 +154,9 @@ export default function SaleDetailPage() {
               <Row label="Paid" value={formatMoney(sale.paid_paisa, { symbol })} />
               {sale.change_paisa > 0 && (
                 <Row label="Change given" value={formatMoney(sale.change_paisa, { symbol })} />
+              )}
+              {sale.refunded_paisa > 0 && (
+                <Row label="Refunded" value={`- ${formatMoney(sale.refunded_paisa, { symbol })}`} />
               )}
               {sale.profit_paisa !== null && (
                 <div className="flex items-center justify-between border-t border-[var(--border)] pt-2">
@@ -250,7 +253,7 @@ function ReturnDialog({
 
   const selectedTotal = returnable
     .filter((i) => selected.includes(i.id))
-    .reduce((sum, i) => sum + i.line_total_paisa, 0);
+    .reduce((sum, i) => sum + i.refund_value_paisa, 0);
 
   React.useEffect(() => {
     setRefund(toRupeeString(selectedTotal));
@@ -322,7 +325,7 @@ function ReturnDialog({
                       </span>
                     </span>
                     <span className="tnum text-[13px] font-semibold">
-                      {formatMoney(item.line_total_paisa, { symbol })}
+                      {formatMoney(item.refund_value_paisa, { symbol })}
                     </span>
                   </label>
 
@@ -334,7 +337,7 @@ function ReturnDialog({
                           setRestock((prev) => ({ ...prev, [item.id]: e.target.checked }))
                         }
                       />
-                      Put back on sale — untick if it came back damaged
+                      Put back on sale - untick if it came back damaged
                     </label>
                   )}
                 </div>
@@ -344,7 +347,10 @@ function ReturnDialog({
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Refund amount" hint={`Item value: ${formatMoney(selectedTotal, { symbol })}`}>
+          <Field
+            label="Refund amount"
+            hint={`Paid for ${selected.length === 1 ? "this item" : "these items"}: ${formatMoney(selectedTotal, { symbol })}`}
+          >
             <MoneyInput symbol={symbol} value={refund} onChange={(e) => setRefund(e.target.value)} />
           </Field>
           <Field label="Refund method">

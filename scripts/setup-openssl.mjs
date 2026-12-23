@@ -8,7 +8,7 @@
  * the built StockPulse.exe then needs libcrypto-4-x64.dll beside it on every
  * shop computer.
  *
- * On MSVC the `dylib=` / `static=` distinction is advisory — the linker simply
+ * On MSVC the `dylib=` / `static=` distinction is advisory - the linker simply
  * resolves `libcrypto.lib`. So we stage a directory containing the static
  * library under that name and point OPENSSL_LIB_DIR at it, which makes the
  * shipped executable self-contained.
@@ -24,7 +24,7 @@ const projectRoot = resolve(here, "..");
 const stageDir = join(projectRoot, "src-tauri", ".openssl-static");
 
 if (process.platform !== "win32") {
-  console.log("[openssl] Not Windows — nothing to stage.");
+  console.log("[openssl] Not Windows - nothing to stage.");
   process.exit(0);
 }
 
@@ -39,7 +39,7 @@ if (!opensslDir) {
       "          or set OPENSSL_DIR to your install location, then re-run:\n" +
       "          pnpm setup:openssl\n",
   );
-  // Don't fail the install — the frontend still works; only the Rust build needs this.
+  // Don't fail the install - the frontend still works; only the Rust build needs this.
   process.exit(0);
 }
 

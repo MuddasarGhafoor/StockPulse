@@ -177,7 +177,7 @@ export default function SetupPage() {
           {step === 1 && (
             <div className="space-y-4">
               <p className="rounded-lg bg-[var(--info-soft)] px-3 py-2 text-[13px] text-[var(--info)]">
-                This is the owner account with full access. Keep the password safe — it protects
+                This is the owner account with full access. Keep the password safe - it protects
                 your sales and profit data.
               </p>
               <Field label="Your full name" required error={errors.owner_full_name}>
@@ -222,7 +222,7 @@ export default function SetupPage() {
                   <p className="text-sm font-medium">Do you have employees?</p>
                   <p className="mt-1 text-[13px] text-[var(--text-muted)]">
                     Turn this on to give staff their own logins, control what each can see, and
-                    track who made every sale. If you run the shop alone, leave it off — you can
+                    track who made every sale. If you run the shop alone, leave it off - you can
                     switch it on any time in Settings.
                   </p>
                 </div>
@@ -235,7 +235,7 @@ export default function SetupPage() {
               <div className="rounded-lg bg-[var(--surface-2)] p-4 text-[13px] text-[var(--text-muted)]">
                 <p className="mb-2 font-medium text-[var(--text)]">You're all set. Next steps:</p>
                 <ul className="list-inside list-disc space-y-1">
-                  <li>Add your laptops in Inventory — you can enter many at once.</li>
+                  <li>Add your laptops in Inventory - you can enter many at once.</li>
                   <li>Set your invoice format and shop logo in Settings.</li>
                   <li>Take your first sale from the Point of Sale screen.</li>
                 </ul>

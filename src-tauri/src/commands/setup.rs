@@ -1,6 +1,6 @@
 //! First-run setup, shop settings and brand reference data.
 
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -13,7 +13,7 @@ use crate::with_db;
 
 /// Open and migrate the database if it is not already open.
 ///
-/// The key lives in the OS credential vault, so this needs no user input —
+/// The key lives in the OS credential vault, so this needs no user input -
 /// the encryption is transparent to the shopkeeper.
 pub fn ensure_db_open(state: &AppState) -> AppResult<()> {
     let mut guard = state
@@ -180,6 +180,7 @@ pub fn complete_setup_impl(state: &AppState, input: SetupInput) -> AppResult<Ses
             full_name: full_name.clone(),
             role: Role::Owner,
             permissions: effective_permissions(Role::Owner, None),
+            must_change_password: false,
         };
         audit(
             conn,
@@ -228,7 +229,11 @@ pub struct ShopSettings {
 
 #[tauri::command]
 pub fn get_settings(state: State<'_, AppState>) -> AppResult<ShopSettings> {
-    ensure_db_open(&state)?;
+    get_settings_impl(&state)
+}
+
+pub fn get_settings_impl(state: &AppState) -> AppResult<ShopSettings> {
+    ensure_db_open(state)?;
     with_db!(state, |conn| {
         conn.query_row(
             "SELECT shop_name, tagline, address, city, phone, phone_alt, email, ntn, logo_base64,
@@ -276,6 +281,10 @@ pub fn get_settings(state: State<'_, AppState>) -> AppResult<ShopSettings> {
 
 #[tauri::command]
 pub fn update_settings(state: State<'_, AppState>, input: ShopSettings) -> AppResult<ShopSettings> {
+    update_settings_impl(&state, input)
+}
+
+pub fn update_settings_impl(state: &AppState, input: ShopSettings) -> AppResult<ShopSettings> {
     let session = state.current_session()?;
     session.require(crate::state::perm::SETTINGS_MANAGE)?;
 
@@ -344,7 +353,7 @@ pub fn update_settings(state: State<'_, AppState>, input: ShopSettings) -> AppRe
         Ok::<(), AppError>(())
     })?;
 
-    get_settings(state)
+    get_settings_impl(state)
 }
 
 #[derive(Debug, Serialize)]
@@ -437,35 +446,5 @@ pub fn update_brand(
             return Err(AppError::not_found("Brand was not found."));
         }
         Ok(())
-    })
-}
-
-/// Look up a user row and build the session for it.
-pub fn load_session(conn: &rusqlite::Connection, user_id: i64) -> AppResult<Session> {
-    let row = conn
-        .query_row(
-            "SELECT id, username, full_name, role, permissions_json FROM users WHERE id = ?1",
-            params![user_id],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                ))
-            },
-        )
-        .optional()?;
-
-    let (id, username, full_name, role_str, perms) =
-        db::require_found(row, "User")?;
-    let role = Role::parse(&role_str)?;
-    Ok(Session {
-        user_id: id,
-        username,
-        full_name,
-        role,
-        permissions: effective_permissions(role, perms.as_deref()),
     })
 }

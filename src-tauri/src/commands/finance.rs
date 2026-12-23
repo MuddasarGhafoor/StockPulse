@@ -347,7 +347,16 @@ pub fn list_bills(
     page: Option<i64>,
     page_size: Option<i64>,
 ) -> AppResult<Page<BillRow>> {
-    ensure_db_open(&state)?;
+    list_bills_impl(&state, statuses, page, page_size)
+}
+
+pub fn list_bills_impl(
+    state: &AppState,
+    statuses: Option<Vec<String>>,
+    page: Option<i64>,
+    page_size: Option<i64>,
+) -> AppResult<Page<BillRow>> {
+    ensure_db_open(state)?;
     state.current_session()?.require(perm::BILLS_MANAGE)?;
     let (page_no, size, offset) = paging(page, page_size);
 
@@ -372,7 +381,7 @@ pub fn list_bills(
             "SELECT b.id, b.title, b.bill_type, b.provider, b.period, b.due_date,
                     b.amount_paisa, b.paid_paisa, b.status, b.paid_date,
                     b.is_recurring, b.recur_day, b.notes,
-                    CAST(julianday(b.due_date) - julianday('now') AS INTEGER)
+                    CAST(julianday(b.due_date) - julianday(date('now', 'localtime')) AS INTEGER)
              FROM bills b
              WHERE {where_sql}
              ORDER BY (b.status = 'paid'), b.due_date
@@ -404,6 +413,10 @@ pub fn list_bills(
 
 #[tauri::command]
 pub fn create_bill(state: State<'_, AppState>, input: BillInput) -> AppResult<i64> {
+    create_bill_impl(&state, input)
+}
+
+pub fn create_bill_impl(state: &AppState, input: BillInput) -> AppResult<i64> {
     let session = state.current_session()?;
     session.require(perm::BILLS_MANAGE)?;
     validate_bill(&input)?;
@@ -483,9 +496,44 @@ pub fn update_bill(state: State<'_, AppState>, id: i64, input: BillInput) -> App
 
 /// Pay a bill. The payment is mirrored into expenses so reports and the
 /// profit & loss statement count it exactly once.
+/// The same day next month, and the day of the month the bill really belongs
+/// to. A bill due on the 31st falls on the last day of shorter months, and goes
+/// back to the 31st afterwards instead of sticking to the 28th.
+fn next_month(due: &str, recur_day: Option<i64>) -> Option<(String, i64)> {
+    use chrono::{Datelike, NaiveDate};
+    let days_in = |year: i32, month: u32| {
+        let (y, m) = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
+        Some(NaiveDate::from_ymd_opt(y, m, 1)?.pred_opt()?.day())
+    };
+    let date = NaiveDate::parse_from_str(due.get(..10)?, "%Y-%m-%d").ok()?;
+    let shortened = date.day() == days_in(date.year(), date.month())?;
+    let day = match recur_day {
+        Some(day) if shortened && (1..=31).contains(&day) => date.day().max(day as u32),
+        _ => date.day(),
+    };
+    let (year, month) = if date.month() == 12 {
+        (date.year() + 1, 1)
+    } else {
+        (date.year(), date.month() + 1)
+    };
+    let next = NaiveDate::from_ymd_opt(year, month, day.min(days_in(year, month)?))?;
+    Some((next.format("%Y-%m-%d").to_string(), day as i64))
+}
+
 #[tauri::command]
 pub fn pay_bill(
     state: State<'_, AppState>,
+    id: i64,
+    amount_paisa: Paisa,
+    payment_method: String,
+    reference: Option<String>,
+    paid_date: Option<String>,
+) -> AppResult<()> {
+    pay_bill_impl(&state, id, amount_paisa, payment_method, reference, paid_date)
+}
+
+pub fn pay_bill_impl(
+    state: &AppState,
     id: i64,
     amount_paisa: Paisa,
     payment_method: String,
@@ -571,26 +619,26 @@ pub fn pay_bill(
 
         // Roll a recurring bill forward to next month so it is never forgotten.
         if status == "paid" {
-            let recurring: (i64, Option<i64>) = tx.query_row(
-                "SELECT is_recurring, recur_day FROM bills WHERE id = ?1",
+            let (is_recurring, recur_day, due): (i64, Option<i64>, String) = tx.query_row(
+                "SELECT is_recurring, recur_day, due_date FROM bills WHERE id = ?1",
                 params![id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
-            if recurring.0 != 0 {
-                let next_due: String = tx.query_row(
-                    "SELECT date(?1, '+1 month')",
-                    params![when.clone()],
-                    |r| r.get(0),
-                )?;
+            if is_recurring != 0 {
+                // Counted from the due date, not from the day it was paid, so
+                // paying early or late never moves the bill.
+                let (next_due, recur_day) = next_month(&due, recur_day).ok_or_else(|| {
+                    AppError::validation("This bill has an invalid due date. Edit it first.")
+                })?;
                 tx.execute(
                     "INSERT INTO bills
                         (title, bill_type, provider, period, due_date, amount_paisa,
                          is_recurring, recur_day, notes, created_at, updated_at)
                      SELECT title, bill_type, provider,
                             strftime('%Y-%m', ?1), ?1, amount_paisa,
-                            1, recur_day, notes, ?2, ?2
+                            1, ?4, notes, ?2, ?2
                      FROM bills WHERE id = ?3",
-                    params![next_due, now_iso(), id],
+                    params![next_due, now_iso(), id, recur_day],
                 )?;
             }
         }
@@ -856,7 +904,7 @@ pub fn complete_maintenance(
         if is_recurring != 0 {
             let days = recur_days.unwrap_or(30).max(1);
             let next_due: String = tx.query_row(
-                "SELECT date('now', '+' || ?1 || ' days')",
+                "SELECT date('now', 'localtime', '+' || ?1 || ' days')",
                 params![days],
                 |r| r.get(0),
             )?;
@@ -883,4 +931,22 @@ pub fn delete_maintenance(state: State<'_, AppState>, id: i64) -> AppResult<()> 
         conn.execute("DELETE FROM maintenance_tasks WHERE id = ?1", params![id])?;
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_month;
+
+    #[test]
+    fn a_monthly_bill_keeps_its_day() {
+        let next = |due: &str, day| next_month(due, day).unwrap();
+        assert_eq!(next("2026-01-05", None), ("2026-02-05".into(), 5));
+        assert_eq!(next("2026-12-31", None), ("2027-01-31".into(), 31));
+        assert_eq!(next("2026-01-31", None), ("2026-02-28".into(), 31));
+        assert_eq!(next("2026-02-28", Some(31)), ("2026-03-31".into(), 31));
+        assert_eq!(next("2028-01-30", None), ("2028-02-29".into(), 30));
+        // The due date was moved by hand, so the old day no longer counts.
+        assert_eq!(next("2026-03-10", Some(31)), ("2026-04-10".into(), 10));
+        assert!(next_month("soon", None).is_none());
+    }
 }

@@ -5,6 +5,7 @@ import { Spinner } from "./components/ui";
 
 import SetupPage from "./pages/Setup";
 import LoginPage from "./pages/Login";
+import NewPasswordPage from "./pages/NewPassword";
 import DashboardPage from "./pages/Dashboard";
 import PosPage from "./pages/Pos";
 import InventoryPage from "./pages/Inventory";
@@ -83,6 +84,8 @@ export default function App() {
       </Routes>
     );
   }
+
+  if (session.must_change_password) return <NewPasswordPage />;
 
   if (isPrintRoute) {
     return (

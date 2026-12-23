@@ -16,6 +16,9 @@ pub enum AppError {
     #[error("You are not signed in.")]
     NotAuthenticated,
 
+    #[error("Choose your own password before you continue.")]
+    PasswordChangeRequired,
+
     #[error("Your account does not have permission to do this.")]
     Forbidden,
 
@@ -42,6 +45,7 @@ impl AppError {
             AppError::NotFound(_) => "NOT_FOUND",
             AppError::Conflict(_) => "CONFLICT",
             AppError::NotAuthenticated => "NOT_AUTHENTICATED",
+            AppError::PasswordChangeRequired => "PASSWORD_CHANGE_REQUIRED",
             AppError::Forbidden => "FORBIDDEN",
             AppError::BadCredentials => "BAD_CREDENTIALS",
             AppError::DatabaseLocked => "DB_LOCKED",

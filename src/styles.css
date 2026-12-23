@@ -74,7 +74,7 @@
   --shadow-pop: 0 10px 30px oklch(0% 0 0 / 0.5), 0 2px 8px oklch(0% 0 0 / 0.35);
 }
 
-/* Accent presets — the shop picks one in Settings. */
+/* Accent presets - the shop picks one in Settings. */
 [data-accent="blue"] { --accent: oklch(54% 0.19 258); --accent-hover: oklch(48% 0.19 258); --accent-soft: oklch(94% 0.03 258); }
 [data-accent="emerald"] { --accent: oklch(56% 0.14 162); --accent-hover: oklch(50% 0.14 162); --accent-soft: oklch(94% 0.04 162); }
 [data-accent="violet"] { --accent: oklch(55% 0.2 295); --accent-hover: oklch(49% 0.2 295); --accent-soft: oklch(94% 0.04 295); }

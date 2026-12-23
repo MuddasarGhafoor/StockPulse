@@ -57,7 +57,7 @@ pub struct UnitRow {
     pub min_price_paisa: Option<Paisa>,
     pub purchase_date: Option<String>,
     pub created_at: String,
-    /// Days held in stock — drives the dead-stock view.
+    /// Days held in stock - drives the dead-stock view.
     pub age_days: i64,
     pub title: String,
 }
@@ -224,6 +224,54 @@ fn build_title(
     parts.join(" / ")
 }
 
+/// Columns read by [`unit_row`], in order. Needs `laptop_units u` and `brands b`.
+const UNIT_COLUMNS: &str = "u.id, u.sku, u.serial_no, u.brand_id, b.name, u.series, u.model_name,
+    u.cpu, u.cpu_gen, u.ram_gb, u.storage_gb, u.storage_type, u.display_size,
+    u.condition, u.status, u.location, u.cost_paisa, u.price_paisa,
+    u.min_price_paisa, u.purchase_date, u.created_at,
+    CAST(julianday(date('now', 'localtime')) - julianday(date(u.created_at)) AS INTEGER)";
+
+fn unit_row(r: &rusqlite::Row<'_>, show_cost: bool) -> rusqlite::Result<UnitRow> {
+    let brand: String = r.get(4)?;
+    let series: String = r.get(5)?;
+    let cpu: Option<String> = r.get(7)?;
+    let ram: Option<i64> = r.get(9)?;
+    let storage: Option<i64> = r.get(10)?;
+    let storage_type: Option<String> = r.get(11)?;
+    Ok(UnitRow {
+        id: r.get(0)?,
+        sku: r.get(1)?,
+        serial_no: r.get(2)?,
+        brand_id: r.get(3)?,
+        title: build_title(
+            &brand,
+            &series,
+            cpu.as_deref(),
+            ram,
+            storage,
+            storage_type.as_deref(),
+        ),
+        brand,
+        series,
+        model_name: r.get(6)?,
+        cpu,
+        cpu_gen: r.get(8)?,
+        ram_gb: ram,
+        storage_gb: storage,
+        storage_type,
+        display_size: r.get(12)?,
+        condition: r.get(13)?,
+        status: r.get(14)?,
+        location: r.get(15)?,
+        cost_paisa: if show_cost { Some(r.get(16)?) } else { None },
+        price_paisa: r.get(17)?,
+        min_price_paisa: if show_cost { Some(r.get(18)?) } else { None },
+        purchase_date: r.get(19)?,
+        created_at: r.get(20)?,
+        age_days: r.get::<_, Option<i64>>(21)?.unwrap_or(0),
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Listing
 // ---------------------------------------------------------------------------
@@ -291,7 +339,7 @@ pub fn list_units_impl(state: &AppState, filter: UnitFilter) -> AppResult<Page<U
         args.push(Box::new(max));
     }
 
-    // Whitelisted sort keys — the value never reaches SQL directly.
+    // Whitelisted sort keys - the value never reaches SQL directly.
     // Every ordering ends in `u.id` so rows added in the same second still have
     // a total order; without it pagination can repeat or skip a laptop.
     let order = match filter.sort.as_deref().unwrap_or("newest") {
@@ -316,11 +364,7 @@ pub fn list_units_impl(state: &AppState, filter: UnitFilter) -> AppResult<Page<U
         )?;
 
         let sql = format!(
-            "SELECT u.id, u.sku, u.serial_no, u.brand_id, b.name, u.series, u.model_name,
-                    u.cpu, u.cpu_gen, u.ram_gb, u.storage_gb, u.storage_type, u.display_size,
-                    u.condition, u.status, u.location, u.cost_paisa, u.price_paisa,
-                    u.min_price_paisa, u.purchase_date, u.created_at,
-                    CAST(julianday('now') - julianday(u.created_at) AS INTEGER)
+            "SELECT {UNIT_COLUMNS}
              FROM laptop_units u
              JOIN brands b ON b.id = u.brand_id
              WHERE {where_sql}
@@ -332,50 +376,44 @@ pub fn list_units_impl(state: &AppState, filter: UnitFilter) -> AppResult<Page<U
         let items = stmt
             .query_map(
                 params_from_iter(args.iter().map(|a| a.as_ref())),
-                |r| {
-                    let brand: String = r.get(4)?;
-                    let series: String = r.get(5)?;
-                    let cpu: Option<String> = r.get(7)?;
-                    let ram: Option<i64> = r.get(9)?;
-                    let storage: Option<i64> = r.get(10)?;
-                    let storage_type: Option<String> = r.get(11)?;
-                    Ok(UnitRow {
-                        id: r.get(0)?,
-                        sku: r.get(1)?,
-                        serial_no: r.get(2)?,
-                        brand_id: r.get(3)?,
-                        title: build_title(
-                            &brand,
-                            &series,
-                            cpu.as_deref(),
-                            ram,
-                            storage,
-                            storage_type.as_deref(),
-                        ),
-                        brand,
-                        series,
-                        model_name: r.get(6)?,
-                        cpu,
-                        cpu_gen: r.get(8)?,
-                        ram_gb: ram,
-                        storage_gb: storage,
-                        storage_type,
-                        display_size: r.get(12)?,
-                        condition: r.get(13)?,
-                        status: r.get(14)?,
-                        location: r.get(15)?,
-                        cost_paisa: if show_cost { Some(r.get(16)?) } else { None },
-                        price_paisa: r.get(17)?,
-                        min_price_paisa: if show_cost { Some(r.get(18)?) } else { None },
-                        purchase_date: r.get(19)?,
-                        created_at: r.get(20)?,
-                        age_days: r.get::<_, Option<i64>>(21)?.unwrap_or(0),
-                    })
-                },
+                |r| unit_row(r, show_cost),
             )?
             .collect::<Result<Vec<_>, _>>()?;
 
         Ok(Page::new(items, total, page, size))
+    })
+}
+
+/// Look a laptop up by the exact code on its label or case: serial or SKU.
+/// Returns nothing rather than a near match, so a scan can never pick the
+/// wrong laptop.
+#[tauri::command]
+pub fn find_unit_by_code(state: State<'_, AppState>, code: String) -> AppResult<Option<UnitRow>> {
+    find_unit_by_code_impl(&state, code)
+}
+
+pub fn find_unit_by_code_impl(state: &AppState, code: String) -> AppResult<Option<UnitRow>> {
+    ensure_db_open(state)?;
+    let session = state.current_session()?;
+    session.require(perm::INVENTORY_VIEW)?;
+    let show_cost = session.can(perm::COST_VIEW);
+    let Some(code) = clean(Some(code)) else {
+        return Ok(None);
+    };
+
+    with_db!(state, |conn| {
+        Ok(conn
+            .query_row(
+                &format!(
+                    "SELECT {UNIT_COLUMNS}
+                     FROM laptop_units u JOIN brands b ON b.id = u.brand_id
+                     WHERE u.serial_no = ?1 COLLATE NOCASE OR u.sku = ?1 COLLATE NOCASE
+                     ORDER BY (u.status = 'in_stock') DESC, u.id DESC LIMIT 1"
+                ),
+                params![code],
+                |r| unit_row(r, show_cost),
+            )
+            .optional()?)
     })
 }
 
@@ -420,11 +458,7 @@ pub fn get_unit(state: State<'_, AppState>, id: i64) -> AppResult<UnitDetail> {
     with_db!(state, |conn| {
         let detail = conn
             .query_row(
-                "SELECT u.id, u.sku, u.serial_no, u.brand_id, b.name, u.series, u.model_name,
-                        u.cpu, u.cpu_gen, u.ram_gb, u.storage_gb, u.storage_type, u.display_size,
-                        u.condition, u.status, u.location, u.cost_paisa, u.price_paisa,
-                        u.min_price_paisa, u.purchase_date, u.created_at,
-                        CAST(julianday('now') - julianday(u.created_at) AS INTEGER),
+                &format!("SELECT {UNIT_COLUMNS},
                         u.ram_type, u.storage2_gb, u.storage2_type, u.gpu, u.gpu_vram_gb,
                         u.display_resolution, u.display_panel, u.touchscreen, u.os,
                         u.keyboard_backlit, u.fingerprint, u.battery_health_pct, u.color,
@@ -440,48 +474,11 @@ pub fn get_unit(state: State<'_, AppState>, id: i64) -> AppResult<UnitDetail> {
                  FROM laptop_units u
                  JOIN brands b ON b.id = u.brand_id
                  LEFT JOIN stock_batches sb ON sb.id = u.batch_id
-                 WHERE u.id = ?1",
+                 WHERE u.id = ?1"),
                 params![id],
                 |r| {
-                    let brand: String = r.get(4)?;
-                    let series: String = r.get(5)?;
-                    let cpu: Option<String> = r.get(7)?;
-                    let ram: Option<i64> = r.get(9)?;
-                    let storage: Option<i64> = r.get(10)?;
-                    let storage_type: Option<String> = r.get(11)?;
                     Ok(UnitDetail {
-                        row: UnitRow {
-                            id: r.get(0)?,
-                            sku: r.get(1)?,
-                            serial_no: r.get(2)?,
-                            brand_id: r.get(3)?,
-                            title: build_title(
-                                &brand,
-                                &series,
-                                cpu.as_deref(),
-                                ram,
-                                storage,
-                                storage_type.as_deref(),
-                            ),
-                            brand,
-                            series,
-                            model_name: r.get(6)?,
-                            cpu,
-                            cpu_gen: r.get(8)?,
-                            ram_gb: ram,
-                            storage_gb: storage,
-                            storage_type,
-                            display_size: r.get(12)?,
-                            condition: r.get(13)?,
-                            status: r.get(14)?,
-                            location: r.get(15)?,
-                            cost_paisa: if show_cost { Some(r.get(16)?) } else { None },
-                            price_paisa: r.get(17)?,
-                            min_price_paisa: if show_cost { Some(r.get(18)?) } else { None },
-                            purchase_date: r.get(19)?,
-                            created_at: r.get(20)?,
-                            age_days: r.get::<_, Option<i64>>(21)?.unwrap_or(0),
-                        },
+                        row: unit_row(r, show_cost)?,
                         ram_type: r.get(22)?,
                         storage2_gb: r.get(23)?,
                         storage2_type: r.get(24)?,
@@ -732,20 +729,33 @@ pub fn create_units_bulk_impl(
 
 #[tauri::command]
 pub fn update_unit(state: State<'_, AppState>, id: i64, input: UnitInput) -> AppResult<()> {
+    update_unit_impl(&state, id, input)
+}
+
+pub fn update_unit_impl(state: &AppState, id: i64, mut input: UnitInput) -> AppResult<()> {
     let session = state.current_session()?;
     session.require(perm::INVENTORY_EDIT)?;
-    validate_unit(&input)?;
 
     with_db!(state, |conn| {
-        let current: Option<(String, Paisa, Paisa, Paisa)> = conn
+        let current: Option<(String, Paisa, Paisa, Paisa, Paisa)> = conn
             .query_row(
-                "SELECT status, price_paisa, cost_paisa, min_price_paisa
+                "SELECT status, price_paisa, cost_paisa, min_price_paisa, extra_cost_paisa
                  FROM laptop_units WHERE id = ?1",
                 params![id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .optional()?;
-        let (status, old_price, old_cost, old_min) = crate::db::require_found(current, "Laptop")?;
+        let (status, old_price, old_cost, old_min, old_extra) =
+            crate::db::require_found(current, "Laptop")?;
+
+        // Someone who cannot see these amounts sends zeros for them, which must
+        // not wipe out the real ones.
+        if !session.can(perm::COST_VIEW) {
+            input.cost_paisa = old_cost;
+            input.extra_cost_paisa = old_extra;
+            input.min_price_paisa = old_min;
+        }
+        validate_unit(&input)?;
 
         if status == "sold" {
             return Err(AppError::conflict(
@@ -753,9 +763,25 @@ pub fn update_unit(state: State<'_, AppState>, id: i64, input: UnitInput) -> App
             ));
         }
 
+        if let Some(serial) = clean(input.serial_no.clone()) {
+            let taken: Option<String> = conn
+                .query_row(
+                    "SELECT sku FROM laptop_units WHERE serial_no = ?1 COLLATE NOCASE AND id <> ?2",
+                    params![serial, id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(sku) = taken {
+                return Err(AppError::conflict(format!(
+                    "Serial number \"{serial}\" is already recorded on {sku}."
+                )));
+            }
+        }
+
         // Price and cost edits need their own permission and are recorded.
         let price_changed = old_price != input.price_paisa
             || old_cost != input.cost_paisa
+            || old_extra != input.extra_cost_paisa
             || old_min != input.min_price_paisa;
         if price_changed {
             session.require(perm::PRICE_CHANGE)?;
@@ -887,6 +913,15 @@ pub fn change_unit_price(
     new_price_paisa: Paisa,
     reason: Option<String>,
 ) -> AppResult<()> {
+    change_unit_price_impl(&state, id, new_price_paisa, reason)
+}
+
+pub fn change_unit_price_impl(
+    state: &AppState,
+    id: i64,
+    new_price_paisa: Paisa,
+    reason: Option<String>,
+) -> AppResult<()> {
     let session = state.current_session()?;
     session.require(perm::PRICE_CHANGE)?;
     if new_price_paisa < 0 {
@@ -894,14 +929,24 @@ pub fn change_unit_price(
     }
 
     with_db!(state, |conn| {
-        let old: Option<Paisa> = conn
+        let row: Option<(Paisa, Paisa, String)> = conn
             .query_row(
-                "SELECT price_paisa FROM laptop_units WHERE id = ?1",
+                "SELECT price_paisa, min_price_paisa, status FROM laptop_units WHERE id = ?1",
                 params![id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        let old = crate::db::require_found(old, "Laptop")?;
+        let (old, min_price, status) = crate::db::require_found(row, "Laptop")?;
+        if status == "sold" || status == "written_off" {
+            return Err(AppError::conflict(
+                "This laptop is no longer in stock, so its price cannot be changed.",
+            ));
+        }
+        if new_price_paisa < min_price {
+            return Err(AppError::validation(
+                "That is below this laptop's minimum price. Lower the minimum price first.",
+            ));
+        }
         if old == new_price_paisa {
             return Ok(());
         }
@@ -945,16 +990,29 @@ pub fn list_price_changes(
     page: Option<i64>,
     page_size: Option<i64>,
 ) -> AppResult<Page<PriceChange>> {
-    ensure_db_open(&state)?;
+    list_price_changes_impl(&state, unit_id, page, page_size)
+}
+
+pub fn list_price_changes_impl(
+    state: &AppState,
+    unit_id: Option<i64>,
+    page: Option<i64>,
+    page_size: Option<i64>,
+) -> AppResult<Page<PriceChange>> {
+    ensure_db_open(state)?;
     let session = state.current_session()?;
     session.require(perm::INVENTORY_VIEW)?;
 
     let (page_no, size, offset) = paging(page, page_size);
-    let filter_sql = if unit_id.is_some() {
-        "WHERE pc.unit_id = ?1"
-    } else {
-        ""
-    };
+    let mut where_parts = vec!["1 = 1"];
+    if unit_id.is_some() {
+        where_parts.push("pc.unit_id = ?1");
+    }
+    // The history of costs and minimum prices is as private as the amounts.
+    if !session.can(perm::COST_VIEW) {
+        where_parts.push("pc.field = 'price'");
+    }
+    let filter_sql = format!("WHERE {}", where_parts.join(" AND "));
 
     with_db!(state, |conn| {
         let args: Vec<Box<dyn ToSql>> = match unit_id {
@@ -1008,7 +1066,8 @@ pub struct BatchRow {
     pub supplier_name: Option<String>,
     pub bill_no: Option<String>,
     pub unit_count: i64,
-    pub total_cost_paisa: Paisa,
+    /// Hidden from users without `cost.view`.
+    pub total_cost_paisa: Option<Paisa>,
     pub notes: Option<String>,
 }
 
@@ -1017,6 +1076,7 @@ pub fn list_batches(state: State<'_, AppState>) -> AppResult<Vec<BatchRow>> {
     ensure_db_open(&state)?;
     let session = state.current_session()?;
     session.require(perm::INVENTORY_VIEW)?;
+    let show_cost = session.can(perm::COST_VIEW);
 
     with_db!(state, |conn| {
         let mut stmt = conn.prepare(
@@ -1037,7 +1097,7 @@ pub fn list_batches(state: State<'_, AppState>) -> AppResult<Vec<BatchRow>> {
                     supplier_name: r.get(3)?,
                     bill_no: r.get(4)?,
                     unit_count: r.get(5)?,
-                    total_cost_paisa: r.get(6)?,
+                    total_cost_paisa: if show_cost { Some(r.get(6)?) } else { None },
                     notes: r.get(7)?,
                 })
             })?

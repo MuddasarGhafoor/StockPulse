@@ -78,7 +78,7 @@ fn bulk_entry_creates_individually_editable_units() {
     setup_shop(&state);
     let brand = hp_brand(&state);
 
-    // Three units sharing a template but differing in cost, price and serial —
+    // Three units sharing a template but differing in cost, price and serial -
     // the flow the bulk-entry grid produces.
     let result = inventory::create_units_bulk_impl(
         &state,

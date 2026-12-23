@@ -8,7 +8,7 @@ export function cn(...inputs: ClassValue[]) {
 
 /** `2026-08-12` -> `12 Aug 2026`. Dates from the backend are already local. */
 export function formatDate(iso: string | null | undefined): string {
-  if (!iso) return "—";
+  if (!iso) return "-";
   const date = new Date(iso.length <= 10 ? `${iso}T00:00:00` : iso);
   if (Number.isNaN(date.getTime())) return iso;
   return date.toLocaleDateString("en-GB", {
@@ -19,7 +19,7 @@ export function formatDate(iso: string | null | undefined): string {
 }
 
 export function formatDateTime(iso: string | null | undefined): string {
-  if (!iso) return "—";
+  if (!iso) return "-";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   return `${formatDate(iso)}, ${date.toLocaleTimeString("en-GB", {
@@ -28,7 +28,7 @@ export function formatDateTime(iso: string | null | undefined): string {
   })}`;
 }
 
-/** "3 days ago", "in 2 days" — used for bill due dates and stock age. */
+/** "3 days ago", "in 2 days" - used for bill due dates and stock age. */
 export function relativeDays(days: number): string {
   if (days === 0) return "today";
   if (days === 1) return "tomorrow";
@@ -60,9 +60,9 @@ export const CONDITION_LABELS: Record<Condition, string> = {
   new: "New",
   open_box: "Open Box",
   refurbished: "Refurbished",
-  used_a: "Used — A grade",
-  used_b: "Used — B grade",
-  used_c: "Used — C grade",
+  used_a: "Used - A grade",
+  used_b: "Used - B grade",
+  used_c: "Used - C grade",
 };
 
 export const CONDITION_SHORT: Record<Condition, string> = {

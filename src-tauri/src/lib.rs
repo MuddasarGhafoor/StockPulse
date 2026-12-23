@@ -47,6 +47,7 @@ pub fn run() {
             commands::auth::change_password,
             // -- inventory ----------------------------------------------------
             commands::inventory::list_units,
+            commands::inventory::find_unit_by_code,
             commands::inventory::get_unit,
             commands::inventory::create_units_bulk,
             commands::inventory::update_unit,
@@ -65,6 +66,7 @@ pub fn run() {
             commands::sales::record_damage,
             commands::sales::list_damages,
             commands::sales::resolve_damage,
+            commands::sales::undo_write_off,
             // -- money out -----------------------------------------------------
             commands::finance::list_expenses,
             commands::finance::create_expense,
@@ -95,6 +97,7 @@ pub fn run() {
             commands::insights::mark_all_notifications_read,
             commands::insights::global_search,
             // -- admin ----------------------------------------------------------
+            commands::admin::role_defaults,
             commands::admin::list_users,
             commands::admin::create_user,
             commands::admin::update_user,

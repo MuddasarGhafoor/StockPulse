@@ -33,6 +33,7 @@ import type {
   ProfitRow,
   ReturnInput,
   ReturnRow,
+  Role,
   SaleDetail,
   SaleInput,
   SaleReceipt,
@@ -108,10 +109,12 @@ export const api = {
   logout: () => call<void>("logout"),
   currentUser: () => call<Session | null>("current_user"),
   changePassword: (currentPassword: string, newPassword: string) =>
-    call<void>("change_password", { currentPassword, newPassword }),
+    call<Session>("change_password", { currentPassword, newPassword }),
 
   // -- inventory ------------------------------------------------------------
   listUnits: (filter: UnitFilter) => call<Page<UnitRow>>("list_units", { filter }),
+  /** Exact serial or SKU only; null when nothing carries that code. */
+  findUnitByCode: (code: string) => call<UnitRow | null>("find_unit_by_code", { code }),
   getUnit: (id: number) => call<UnitDetail>("get_unit", { id }),
   createUnitsBulk: (batch: BatchInput | null, units: UnitInput[]) =>
     call<{ created: number; batch_id: number | null; batch_ref: string | null; skus: string[] }>(
@@ -145,7 +148,16 @@ export const api = {
     resolutionNotes: string | null,
     returnToStock: boolean,
     repairCostPaisa: number | null,
-  ) => call<void>("resolve_damage", { id, resolutionNotes, returnToStock, repairCostPaisa }),
+    lossPaisa: number | null,
+  ) =>
+    call<void>("resolve_damage", {
+      id,
+      resolutionNotes,
+      returnToStock,
+      repairCostPaisa,
+      lossPaisa,
+    }),
+  undoWriteOff: (id: number) => call<void>("undo_write_off", { id }),
 
   // -- money out ------------------------------------------------------------
   listExpenses: (
@@ -204,11 +216,14 @@ export const api = {
 
   // -- admin ----------------------------------------------------------------
   listUsers: () => call<UserRow[]>("list_users"),
+  /** What each role may do before any per-person changes. */
+  roleDefaults: () => call<Record<Role, string[]>>("role_defaults"),
   createUser: (input: UserInput) => call<number>("create_user", { input }),
   updateUser: (id: number, input: UserInput) => call<void>("update_user", { id, input }),
   resetUserPassword: (id: number, newPassword: string) =>
     call<void>("reset_user_password", { id, newPassword }),
-  deleteUser: (id: number) => call<void>("delete_user", { id }),
+  /** Resolves to false when the account was disabled instead of deleted. */
+  deleteUser: (id: number) => call<boolean>("delete_user", { id }),
   listAuditLog: (page = 1, pageSize = 100) => call<Page<AuditRow>>("list_audit_log", { page, pageSize }),
 
   createBackup: (destination: string, password: string) =>

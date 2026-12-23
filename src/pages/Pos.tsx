@@ -53,6 +53,8 @@ export default function PosPage() {
   );
 
   const searchRef = React.useRef<HTMLInputElement>(null);
+  const cartRef = React.useRef(cart);
+  cartRef.current = cart;
 
   React.useEffect(() => {
     const timer = setTimeout(() => setDebounced(term), 200);
@@ -80,6 +82,12 @@ export default function PosPage() {
 
   const subtotal = cart.reduce((sum, line) => sum + line.price - line.discount, 0);
   const orderDiscountPaisa = Math.min(toPaisa(orderDiscount), subtotal);
+  const mayDiscount = can(perm.POS_DISCOUNT);
+  // What a line brings in once its share of the bill discount is taken off.
+  const netOf = (line: CartLine) => {
+    const amount = line.price - line.discount;
+    return subtotal > 0 ? amount - (orderDiscountPaisa * amount) / subtotal : amount;
+  };
   const taxable = subtotal - orderDiscountPaisa;
   const tax = Math.round((taxable * taxBp) / 10_000);
   const total = taxable + tax;
@@ -92,7 +100,6 @@ export default function PosPage() {
         ? prev
         : [...prev, { unit, price: unit.price_paisa, discount: 0 }],
     );
-    setTerm("");
     searchRef.current?.focus();
   };
 
@@ -139,12 +146,37 @@ export default function PosPage() {
     },
   });
 
-  // Enter in the search box adds the only/first match — barcode-scanner friendly.
-  const onSearchKey = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && available.length > 0) {
-      e.preventDefault();
-      addToCart(available[0]);
+  // A barcode scanner types the code and presses Enter. Only an exact serial or
+  // SKU is added, so a scan can never put a different laptop on the bill.
+  const addByCode = async (code: string) => {
+    try {
+      const unit = await api.findUnitByCode(code);
+      if (unit?.status === "in_stock") {
+        if (cartRef.current.some((l) => l.unit.id === unit.id)) {
+          toast.info(`${unit.sku} is already on this sale.`);
+        } else {
+          addToCart(unit);
+        }
+        setTerm((current) => (current.trim() === code ? "" : current));
+        return;
+      }
+      toast.error(
+        unit
+          ? `${unit.sku} (${unit.title}) is not in stock. Its status is "${unit.status.replace("_", " ")}".`
+          : `No laptop has the serial or SKU "${code}".`,
+      );
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Could not look up that code.");
     }
+    // Select the text so the next scan replaces it.
+    searchRef.current?.select();
+  };
+
+  const onSearchKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const code = e.currentTarget.value.trim();
+    if (code) void addByCode(code);
   };
 
   if (!can(perm.POS_SELL)) {
@@ -168,7 +200,7 @@ export default function PosPage() {
               value={term}
               onChange={(e) => setTerm(e.target.value)}
               onKeyDown={onSearchKey}
-              placeholder="Scan a serial, or search by brand, model or SKU… (Enter adds the first match)"
+              placeholder="Scan a serial or SKU, or search by brand or model…"
               className="h-11 pl-9 text-[15px]"
             />
             {isFetching && (
@@ -190,7 +222,10 @@ export default function PosPage() {
               {available.map((unit) => (
                 <button
                   key={unit.id}
-                  onClick={() => addToCart(unit)}
+                  onClick={() => {
+                    addToCart(unit);
+                    setTerm("");
+                  }}
                   className="group flex flex-col rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 text-left transition-all hover:border-[var(--accent)] hover:shadow-[var(--shadow-card)]"
                 >
                   <div className="mb-1 flex items-start justify-between gap-2">
@@ -273,39 +308,33 @@ export default function PosPage() {
                       <label className="mb-1 block text-[10px] uppercase tracking-wide text-[var(--text-subtle)]">
                         Price
                       </label>
-                      <MoneyInput
+                      <LineAmount
                         symbol={symbol}
-                        value={toRupeeString(line.price)}
-                        onChange={(e) =>
-                          updateLine(line.unit.id, { price: toPaisa(e.target.value) })
-                        }
-                        className="h-8 text-[13px]"
+                        paisa={line.price}
+                        disabled={!mayDiscount}
+                        onChange={(price) => updateLine(line.unit.id, { price })}
                       />
                     </div>
                     <div>
                       <label className="mb-1 block text-[10px] uppercase tracking-wide text-[var(--text-subtle)]">
                         Discount
                       </label>
-                      <MoneyInput
+                      <LineAmount
                         symbol={symbol}
-                        value={line.discount ? toRupeeString(line.discount) : ""}
-                        placeholder="0"
-                        disabled={!can(perm.POS_DISCOUNT)}
-                        onChange={(e) =>
-                          updateLine(line.unit.id, { discount: toPaisa(e.target.value) })
-                        }
-                        className="h-8 text-[13px]"
+                        paisa={line.discount}
+                        disabled={!mayDiscount}
+                        onChange={(discount) => updateLine(line.unit.id, { discount })}
                       />
                     </div>
                   </div>
 
                   {line.unit.min_price_paisa !== null &&
                     line.unit.min_price_paisa > 0 &&
-                    line.price - line.discount < line.unit.min_price_paisa && (
+                    netOf(line) < line.unit.min_price_paisa && (
                       <p className="mt-1.5 text-[11px] text-[var(--warning)]">
                         Below the minimum price of{" "}
                         {formatMoney(line.unit.min_price_paisa, { symbol })}
-                        {!can(perm.POS_BELOW_MIN) && " — you cannot sell at this price."}
+                        {!can(perm.POS_BELOW_MIN) && " - you cannot sell at this price."}
                       </p>
                     )}
                 </div>
@@ -334,7 +363,7 @@ export default function PosPage() {
           <div className="space-y-1.5 text-[13px]">
             <Row label="Subtotal" value={formatMoney(subtotal, { symbol })} />
 
-            {can(perm.POS_DISCOUNT) && (
+            {mayDiscount && (
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1 text-[var(--text-muted)]">
                   <Percent className="h-3 w-3" /> Bill discount
@@ -405,7 +434,7 @@ export default function PosPage() {
           )}
           {change < 0 && cart.length > 0 && (
             <p className="mt-2 rounded-lg bg-[var(--danger-soft)] px-3 py-2 text-[13px] text-[var(--danger)]">
-              Short by {formatMoney(-change, { symbol })} — the bill must be paid in full.
+              Short by {formatMoney(-change, { symbol })} - the bill must be paid in full.
             </p>
           )}
 
@@ -468,6 +497,38 @@ export default function PosPage() {
         )}
       </Dialog>
     </div>
+  );
+}
+
+/**
+ * An amount on a cart line. Keeps exactly what was typed while the box is being
+ * edited, so "1500." or a cleared box is not rewritten under the cursor.
+ */
+function LineAmount({
+  symbol,
+  paisa,
+  disabled,
+  onChange,
+}: {
+  symbol: string;
+  paisa: number;
+  disabled?: boolean;
+  onChange: (paisa: number) => void;
+}) {
+  const [draft, setDraft] = React.useState<string | null>(null);
+  return (
+    <MoneyInput
+      symbol={symbol}
+      value={draft ?? (paisa ? toRupeeString(paisa) : "")}
+      placeholder="0"
+      disabled={disabled}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        onChange(toPaisa(e.target.value));
+      }}
+      onBlur={() => setDraft(null)}
+      className="h-8 text-[13px]"
+    />
   );
 }
 

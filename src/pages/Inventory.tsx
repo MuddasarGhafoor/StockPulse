@@ -5,7 +5,7 @@ import { Download, Filter, Package, Plus, SlidersHorizontal } from "lucide-react
 import { api } from "@/lib/api";
 import type { Condition, UnitFilter, UnitRow, UnitStatus } from "@/lib/types";
 import { formatMoney } from "@/lib/money";
-import { CONDITION_SHORT, downloadCsv, formatDate } from "@/lib/utils";
+import { CONDITION_SHORT, downloadCsv, formatDate, todayISO } from "@/lib/utils";
 import { perm } from "@/lib/permissions";
 import {
   Badge,
@@ -93,7 +93,7 @@ export default function InventoryPage() {
       u.age_days,
     ]);
     downloadCsv(
-      `stock-${new Date().toISOString().slice(0, 10)}`,
+      `stock-${todayISO()}`,
       [
         "SKU",
         "Serial",
@@ -232,7 +232,7 @@ export default function InventoryPage() {
             <option value="age">Longest in stock</option>
             <option value="price_desc">Price: high to low</option>
             <option value="price_asc">Price: low to high</option>
-            <option value="brand">Brand A–Z</option>
+            <option value="brand">Brand A-Z</option>
             <option value="sku">SKU</option>
           </Select>
           <Button

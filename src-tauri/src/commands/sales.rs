@@ -7,7 +7,7 @@ use tauri::State;
 use super::{audit, clean, like_pattern, paging, push_notification, setup::ensure_db_open, Page};
 use crate::db::{now_iso, today_iso};
 use crate::error::{AppError, AppResult};
-use crate::money::{apply_bp, Paisa, BP_FULL};
+use crate::money::{allocate, apply_bp, Paisa, BP_FULL};
 use crate::state::{perm, AppState};
 use crate::with_db;
 
@@ -105,10 +105,12 @@ pub fn create_sale_impl(state: &AppState, input: SaleInput) -> AppResult<SaleRec
         }
     }
 
-    let has_discount =
-        input.order_discount_paisa > 0 || input.items.iter().any(|i| i.discount_paisa > 0);
-    if has_discount {
-        session.require(perm::POS_DISCOUNT)?;
+    let may_discount = session.can(perm::POS_DISCOUNT);
+    let no_discount = || AppError::validation("Your account is not allowed to give discounts.");
+    if !may_discount
+        && (input.order_discount_paisa > 0 || input.items.iter().any(|i| i.discount_paisa > 0))
+    {
+        return Err(no_discount());
     }
 
     let sale_date = today_iso();
@@ -140,6 +142,7 @@ pub fn create_sale_impl(state: &AppState, input: SaleInput) -> AppResult<SaleRec
             discount: Paisa,
             line_total: Paisa,
             cost: Paisa,
+            min_price: Paisa,
             warranty_days: i64,
         }
 
@@ -148,36 +151,36 @@ pub fn create_sale_impl(state: &AppState, input: SaleInput) -> AppResult<SaleRec
         let mut cost_total: Paisa = 0;
 
         for item in &input.items {
-            let row: Option<(String, Option<String>, String, String, Paisa, Paisa, Paisa, i64, String)> = tx
+            let row: Option<(String, Option<String>, String, String, Paisa, Paisa, Paisa, i64, String, Paisa)> = tx
                 .query_row(
                     "SELECT u.sku, u.serial_no, b.name, u.series, u.cost_paisa, u.extra_cost_paisa,
-                            u.min_price_paisa, u.warranty_days, u.status
+                            u.min_price_paisa, u.warranty_days, u.status, u.price_paisa
                      FROM laptop_units u JOIN brands b ON b.id = u.brand_id
                      WHERE u.id = ?1",
                     params![item.unit_id],
                     |r| {
                         Ok((
                             r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?,
-                            r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?,
+                            r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?,
                         ))
                     },
                 )
                 .optional()?;
 
-            let (sku, serial, brand, series, cost, extra_cost, min_price, warranty_days, status) =
-                crate::db::require_found(row, "Laptop")?;
+            let (
+                sku, serial, brand, series, cost, extra_cost, min_price, warranty_days, status, listed,
+            ) = crate::db::require_found(row, "Laptop")?;
 
             if status != "in_stock" {
                 return Err(AppError::conflict(format!(
-                    "{sku} ({brand} {series}) is not available for sale — its status is \"{status}\"."
+                    "{sku} ({brand} {series}) is not available for sale - its status is \"{status}\"."
                 )));
             }
 
-            // Selling below the floor price is a separate permission so a
-            // salesman cannot quietly give the shop's margin away.
+            // Typing a lower price is a discount too, whatever box it is in.
             let charged = item.unit_price_paisa - item.discount_paisa;
-            if min_price > 0 && charged < min_price && !session.can(perm::POS_BELOW_MIN) {
-                return Err(AppError::Forbidden);
+            if charged < listed && !may_discount {
+                return Err(no_discount());
             }
 
             subtotal += charged;
@@ -191,6 +194,7 @@ pub fn create_sale_impl(state: &AppState, input: SaleInput) -> AppResult<SaleRec
                 discount: item.discount_paisa,
                 line_total: charged,
                 cost: cost + extra_cost,
+                min_price,
                 warranty_days,
             });
         }
@@ -199,6 +203,24 @@ pub fn create_sale_impl(state: &AppState, input: SaleInput) -> AppResult<SaleRec
             return Err(AppError::validation(
                 "The bill discount is larger than the bill itself.",
             ));
+        }
+
+        // Selling below the floor price is a separate permission so a salesman
+        // cannot quietly give the shop's margin away. A discount on the whole
+        // bill lowers every laptop on it, so each one carries its share.
+        if !session.can(perm::POS_BELOW_MIN) {
+            let shares = allocate(
+                input.order_discount_paisa,
+                &resolved.iter().map(|r| r.line_total).collect::<Vec<_>>(),
+            );
+            for (item, share) in resolved.iter().zip(shares) {
+                if item.min_price > 0 && item.line_total - share < item.min_price {
+                    return Err(AppError::validation(format!(
+                        "{} would sell below its minimum price, and your account is not allowed to do that.",
+                        item.sku
+                    )));
+                }
+            }
         }
 
         let taxable = subtotal - input.order_discount_paisa;
@@ -339,6 +361,46 @@ pub fn create_sale_impl(state: &AppState, input: SaleInput) -> AppResult<SaleRec
 // Reading sales
 // ---------------------------------------------------------------------------
 
+/// Profit on a sale once any returns are counted: the refund is lost, but the
+/// tax inside it and the cost of the laptops come back.
+const SALE_PROFIT_SQL: &str = "s.total_paisa - s.tax_paisa - s.cost_total_paisa
+    + COALESCE((SELECT sum(r.tax_paisa + r.cost_paisa - r.refund_paisa)
+                FROM sale_returns r WHERE r.sale_id = s.id), 0)";
+
+/// One line of an invoice with its fair share of the bill discount and tax.
+struct LineValue {
+    item_id: i64,
+    /// What the customer actually paid for this line.
+    paid: Paisa,
+    /// The sales tax inside `paid`.
+    tax: Paisa,
+}
+
+fn line_values(conn: &rusqlite::Connection, sale_id: i64) -> AppResult<Vec<LineValue>> {
+    let (total, tax): (Paisa, Paisa) = conn.query_row(
+        "SELECT total_paisa, tax_paisa FROM sales WHERE id = ?1",
+        params![sale_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let mut stmt = conn
+        .prepare("SELECT id, line_total_paisa FROM sale_items WHERE sale_id = ?1 ORDER BY id")?;
+    let lines: Vec<(i64, Paisa)> = stmt
+        .query_map(params![sale_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let weights: Vec<Paisa> = lines.iter().map(|(_, amount)| *amount).collect();
+    let paid = allocate(total, &weights);
+    let taxes = allocate(tax, &weights);
+    Ok(lines
+        .iter()
+        .zip(paid.into_iter().zip(taxes))
+        .map(|((item_id, _), (paid, tax))| LineValue {
+            item_id: *item_id,
+            paid,
+            tax,
+        })
+        .collect())
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct SaleFilter {
@@ -433,7 +495,7 @@ pub fn list_sales(state: State<'_, AppState>, filter: SaleFilter) -> AppResult<P
             "SELECT s.id, s.invoice_no, s.sale_date, s.customer_name, s.customer_phone,
                     (SELECT count(*) FROM sale_items si WHERE si.sale_id = s.id),
                     s.subtotal_paisa, s.discount_paisa, s.tax_paisa, s.total_paisa,
-                    s.total_paisa - s.tax_paisa - s.cost_total_paisa,
+                    {SALE_PROFIT_SQL},
                     s.payment_method, s.status, u.full_name, s.created_at
              FROM sales s
              LEFT JOIN users u ON u.id = s.sold_by
@@ -481,6 +543,9 @@ pub struct SaleItemDetail {
     pub warranty_days: i64,
     pub warranty_until: Option<String>,
     pub is_returned: bool,
+    /// What the customer paid for this line after the bill discount and tax,
+    /// which is the most that can be refunded for it.
+    pub refund_value_paisa: Paisa,
 }
 
 /// Everything an invoice needs, including the shop header, in one call.
@@ -492,6 +557,7 @@ pub struct SaleDetail {
     pub change_paisa: Paisa,
     pub payment_reference: Option<String>,
     pub notes: Option<String>,
+    pub refunded_paisa: Paisa,
     pub items: Vec<SaleItemDetail>,
 }
 
@@ -508,15 +574,17 @@ pub fn get_sale_impl(state: &AppState, id: i64) -> AppResult<SaleDetail> {
     with_db!(state, |conn| {
         let sale = conn
             .query_row(
-                "SELECT s.id, s.invoice_no, s.sale_date, s.customer_name, s.customer_phone,
+                &format!("SELECT s.id, s.invoice_no, s.sale_date, s.customer_name, s.customer_phone,
                         (SELECT count(*) FROM sale_items si WHERE si.sale_id = s.id),
                         s.subtotal_paisa, s.discount_paisa, s.tax_paisa, s.total_paisa,
-                        s.total_paisa - s.tax_paisa - s.cost_total_paisa,
+                        {SALE_PROFIT_SQL},
                         s.payment_method, s.status, u.full_name, s.created_at,
-                        s.paid_paisa, s.change_paisa, s.payment_reference, s.notes
+                        s.paid_paisa, s.change_paisa, s.payment_reference, s.notes,
+                        COALESCE((SELECT sum(r.refund_paisa) FROM sale_returns r
+                                  WHERE r.sale_id = s.id), 0)
                  FROM sales s
                  LEFT JOIN users u ON u.id = s.sold_by
-                 WHERE s.id = ?1",
+                 WHERE s.id = ?1"),
                 params![id],
                 |r| {
                     Ok(SaleDetail {
@@ -541,12 +609,17 @@ pub fn get_sale_impl(state: &AppState, id: i64) -> AppResult<SaleDetail> {
                         change_paisa: r.get(16)?,
                         payment_reference: r.get(17)?,
                         notes: r.get(18)?,
+                        refunded_paisa: r.get(19)?,
                         items: Vec::new(),
                     })
                 },
             )
             .optional()?;
         let mut sale = crate::db::require_found(sale, "Sale")?;
+        let values: std::collections::HashMap<i64, Paisa> = line_values(conn, id)?
+            .into_iter()
+            .map(|v| (v.item_id, v.paid))
+            .collect();
 
         let mut stmt = conn.prepare(
             "SELECT id, unit_id, description, sku, serial_no, unit_price_paisa,
@@ -555,8 +628,10 @@ pub fn get_sale_impl(state: &AppState, id: i64) -> AppResult<SaleDetail> {
         )?;
         sale.items = stmt
             .query_map(params![id], |r| {
+                let item_id: i64 = r.get(0)?;
                 Ok(SaleItemDetail {
-                    id: r.get(0)?,
+                    id: item_id,
+                    refund_value_paisa: values.get(&item_id).copied().unwrap_or(0),
                     unit_id: r.get(1)?,
                     description: r.get(2)?,
                     sku: r.get(3)?,
@@ -645,7 +720,7 @@ pub struct ReturnInput {
     pub items: Vec<ReturnItemInput>,
     pub reason: Option<String>,
     pub refund_method: String,
-    /// Optional override; defaults to the sum of the returned lines.
+    /// Optional override; defaults to what was paid for the returned lines.
     pub refund_paisa: Option<Paisa>,
     pub notes: Option<String>,
 }
@@ -701,19 +776,23 @@ pub fn create_return_impl(state: &AppState, input: ReturnInput) -> AppResult<Str
         let tx = conn.transaction()?;
         let return_no = super::next_document_number(&tx, "return_prefix", "return_next_number")?;
 
+        let values = line_values(&tx, input.sale_id)?;
         let mut computed_refund: Paisa = 0;
+        let mut computed_tax: Paisa = 0;
+        let mut returned_cost: Paisa = 0;
         let mut rows = Vec::new();
+        let mut seen = std::collections::HashSet::new();
 
         for item in &input.items {
             let found: Option<(i64, Paisa, i64, i64)> = tx
                 .query_row(
-                    "SELECT unit_id, line_total_paisa, is_returned, sale_id
+                    "SELECT unit_id, cost_paisa, is_returned, sale_id
                      FROM sale_items WHERE id = ?1",
                     params![item.sale_item_id],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .optional()?;
-            let (unit_id, line_total, is_returned, sale_id) =
+            let (unit_id, cost, is_returned, sale_id) =
                 crate::db::require_found(found, "Sale item")?;
 
             if sale_id != input.sale_id {
@@ -721,27 +800,44 @@ pub fn create_return_impl(state: &AppState, input: ReturnInput) -> AppResult<Str
                     "One of the items does not belong to this invoice.",
                 ));
             }
-            if is_returned != 0 {
+            if is_returned != 0 || !seen.insert(item.sale_item_id) {
                 return Err(AppError::conflict(
                     "One of these items has already been returned.",
                 ));
             }
-            computed_refund += line_total;
-            rows.push((item, unit_id, line_total));
+            let value = values
+                .iter()
+                .find(|v| v.item_id == item.sale_item_id)
+                .ok_or_else(|| AppError::not_found("Sale item was not found."))?;
+            computed_refund += value.paid;
+            computed_tax += value.tax;
+            returned_cost += cost;
+            rows.push((item, unit_id, value.paid));
         }
 
         let refund_total = input.refund_paisa.unwrap_or(computed_refund);
         if refund_total < 0 || refund_total > computed_refund {
-            return Err(AppError::validation(
-                "The refund cannot be more than the value of the returned items.",
-            ));
+            return Err(AppError::validation(format!(
+                "The refund cannot be more than what was paid for these items ({}).",
+                crate::money::paisa_to_string(computed_refund)
+            )));
         }
+        // A reduced refund gives back a matching part of the tax.
+        let refund_tax = if computed_refund > 0 {
+            (computed_tax as i128 * refund_total as i128 / computed_refund as i128) as Paisa
+        } else {
+            0
+        };
+        let shares = allocate(
+            refund_total,
+            &rows.iter().map(|(_, _, paid)| *paid).collect::<Vec<_>>(),
+        );
 
         tx.execute(
             "INSERT INTO sale_returns
                 (return_no, sale_id, return_date, reason, refund_paisa, refund_method, notes,
-                 processed_by, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 processed_by, created_at, tax_paisa, cost_paisa)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 return_no,
                 input.sale_id,
@@ -752,18 +848,13 @@ pub fn create_return_impl(state: &AppState, input: ReturnInput) -> AppResult<Str
                 clean(input.notes.clone()),
                 session.user_id,
                 now,
+                refund_tax,
+                returned_cost,
             ],
         )?;
         let return_id = tx.last_insert_rowid();
 
-        for (item, unit_id, line_total) in &rows {
-            // Split the (possibly reduced) refund proportionally across lines.
-            let share = if computed_refund > 0 {
-                ((*line_total as i128 * refund_total as i128) / computed_refund as i128) as Paisa
-            } else {
-                0
-            };
-
+        for ((item, unit_id, _), share) in rows.iter().zip(shares) {
             tx.execute(
                 "INSERT INTO return_items
                     (return_id, sale_item_id, unit_id, refund_paisa, restocked, condition_on_return)
@@ -789,6 +880,23 @@ pub fn create_return_impl(state: &AppState, input: ReturnInput) -> AppResult<Str
                 "UPDATE laptop_units SET status = ?1, updated_at = ?2 WHERE id = ?3",
                 params![new_status, now, unit_id],
             )?;
+            if !item.restock {
+                tx.execute(
+                    "INSERT INTO damages
+                        (unit_id, reported_date, damage_type, severity, description, action,
+                         reported_by, created_at)
+                     VALUES (?1, ?2, 'Returned', 'minor', ?3, 'repair', ?4, ?5)",
+                    params![
+                        unit_id,
+                        return_date,
+                        clean(item.condition_on_return.clone())
+                            .or_else(|| clean(input.reason.clone()))
+                            .unwrap_or_else(|| "Came back damaged from a customer.".into()),
+                        session.user_id,
+                        now,
+                    ],
+                )?;
+            }
         }
 
         // Fully returned or only partly?
@@ -948,47 +1056,80 @@ pub fn record_damage_impl(state: &AppState, input: DamageInput) -> AppResult<i64
         return Err(AppError::validation("Choose a valid action."));
     }
 
+    if input.estimated_loss_paisa < 0 || input.repair_cost_paisa < 0 {
+        return Err(AppError::validation("Amounts cannot be negative."));
+    }
+
     let now = now_iso();
+    let today = today_iso();
+    let write_off = input.action == "write_off";
 
     with_db!(state, |conn| {
-        let unit: Option<(String, String)> = conn
+        let unit: Option<(String, String, Paisa)> = conn
             .query_row(
-                "SELECT sku, status FROM laptop_units WHERE id = ?1",
+                "SELECT sku, status, cost_paisa + extra_cost_paisa FROM laptop_units WHERE id = ?1",
                 params![input.unit_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        let (sku, status) = crate::db::require_found(unit, "Laptop")?;
-        if status == "sold" {
+        let (sku, status, cost) = crate::db::require_found(unit, "Laptop")?;
+        match status.as_str() {
+            "sold" => {
+                return Err(AppError::conflict(
+                    "This laptop is sold. Process a return first if it came back damaged.",
+                ))
+            }
+            "written_off" => {
+                return Err(AppError::conflict("This laptop is already written off."))
+            }
+            _ => {}
+        }
+        let open: i64 = conn.query_row(
+            "SELECT count(*) FROM damages WHERE unit_id = ?1 AND resolved = 0",
+            params![input.unit_id],
+            |r| r.get(0),
+        )?;
+        if open > 0 {
             return Err(AppError::conflict(
-                "This laptop is sold. Process a return first if it came back damaged.",
+                "This laptop already has an open damage report. Resolve that one first.",
             ));
         }
+
+        // Writing a laptop off loses everything spent on it, unless part of
+        // that was recovered and a smaller loss was entered.
+        let loss = if write_off && input.estimated_loss_paisa == 0 {
+            cost + input.repair_cost_paisa
+        } else {
+            input.estimated_loss_paisa
+        };
 
         let tx = conn.transaction()?;
         tx.execute(
             "INSERT INTO damages
                 (unit_id, reported_date, damage_type, severity, description,
-                 estimated_loss_paisa, repair_cost_paisa, action, reported_by, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 estimated_loss_paisa, repair_cost_paisa, action, reported_by, created_at,
+                 resolved, written_off_date)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 input.unit_id,
-                today_iso(),
+                today,
                 input.damage_type.trim(),
                 input.severity,
                 clean(input.description.clone()),
-                input.estimated_loss_paisa.max(0),
-                input.repair_cost_paisa.max(0),
+                loss,
+                input.repair_cost_paisa,
                 input.action,
                 session.user_id,
                 now,
+                write_off as i64,
+                write_off.then_some(&today),
             ],
         )?;
         let damage_id = tx.last_insert_rowid();
 
         // A written-off laptop leaves stock entirely; anything else is simply
         // held back from sale until it is resolved.
-        let unit_status = if input.action == "write_off" {
+        let unit_status = if write_off {
             "written_off"
         } else {
             "damaged"
@@ -1038,8 +1179,17 @@ pub fn list_damages(
     page: Option<i64>,
     page_size: Option<i64>,
 ) -> AppResult<Page<DamageRow>> {
-    ensure_db_open(&state)?;
-    state.current_session()?;
+    list_damages_impl(&state, include_resolved, page, page_size)
+}
+
+pub fn list_damages_impl(
+    state: &AppState,
+    include_resolved: Option<bool>,
+    page: Option<i64>,
+    page_size: Option<i64>,
+) -> AppResult<Page<DamageRow>> {
+    ensure_db_open(state)?;
+    state.current_session()?.require(perm::DAMAGES_MANAGE)?;
     let (page_no, size, offset) = paging(page, page_size);
     let where_sql = if include_resolved.unwrap_or(false) {
         "1 = 1"
@@ -1101,44 +1251,74 @@ pub fn resolve_damage(
     resolution_notes: Option<String>,
     return_to_stock: bool,
     repair_cost_paisa: Option<Paisa>,
+    loss_paisa: Option<Paisa>,
+) -> AppResult<()> {
+    resolve_damage_impl(
+        &state,
+        id,
+        resolution_notes,
+        return_to_stock,
+        repair_cost_paisa,
+        loss_paisa,
+    )
+}
+
+pub fn resolve_damage_impl(
+    state: &AppState,
+    id: i64,
+    resolution_notes: Option<String>,
+    return_to_stock: bool,
+    repair_cost_paisa: Option<Paisa>,
+    loss_paisa: Option<Paisa>,
 ) -> AppResult<()> {
     let session = state.current_session()?;
     session.require(perm::DAMAGES_MANAGE)?;
+    if repair_cost_paisa.unwrap_or(0) < 0 || loss_paisa.unwrap_or(0) < 0 {
+        return Err(AppError::validation("Amounts cannot be negative."));
+    }
 
     let now = now_iso();
 
     with_db!(state, |conn| {
-        let row: Option<(i64, i64)> = conn
+        let row: Option<(i64, i64, Paisa, Paisa)> = conn
             .query_row(
-                "SELECT unit_id, resolved FROM damages WHERE id = ?1",
+                "SELECT d.unit_id, d.resolved, d.repair_cost_paisa,
+                        u.cost_paisa + u.extra_cost_paisa
+                 FROM damages d JOIN laptop_units u ON u.id = d.unit_id WHERE d.id = ?1",
                 params![id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
-        let (unit_id, resolved) = crate::db::require_found(row, "Damage record")?;
+        let (unit_id, resolved, recorded_repair, cost) =
+            crate::db::require_found(row, "Damage record")?;
         if resolved != 0 {
             return Err(AppError::conflict("This damage report is already resolved."));
         }
+        let repair = repair_cost_paisa.unwrap_or(recorded_repair);
 
         let tx = conn.transaction()?;
         tx.execute(
-            "UPDATE damages SET resolved = 1, resolution_notes = ?1,
-                repair_cost_paisa = COALESCE(?2, repair_cost_paisa)
+            "UPDATE damages SET resolved = 1, resolution_notes = ?1, repair_cost_paisa = ?2
              WHERE id = ?3",
-            params![clean(resolution_notes.clone()), repair_cost_paisa, id],
+            params![clean(resolution_notes.clone()), repair, id],
         )?;
 
         if return_to_stock {
             // Repair costs raise the unit's cost basis so profit stays honest.
             tx.execute(
                 "UPDATE laptop_units
-                 SET status = 'in_stock',
-                     extra_cost_paisa = extra_cost_paisa + COALESCE(?1, 0),
+                 SET status = 'in_stock', extra_cost_paisa = extra_cost_paisa + ?1,
                      updated_at = ?2
                  WHERE id = ?3",
-                params![repair_cost_paisa, now, unit_id],
+                params![repair, now, unit_id],
             )?;
         } else {
+            tx.execute(
+                "UPDATE damages SET action = 'write_off', written_off_date = ?1,
+                    estimated_loss_paisa = ?2
+                 WHERE id = ?3",
+                params![today_iso(), loss_paisa.unwrap_or(cost + repair), id],
+            )?;
             tx.execute(
                 "UPDATE laptop_units SET status = 'written_off', updated_at = ?1 WHERE id = ?2",
                 params![now, unit_id],
@@ -1147,6 +1327,41 @@ pub fn resolve_damage(
         tx.commit()?;
 
         audit(conn, Some(&session), "damage.resolve", "damage", Some(id), None);
+        Ok(())
+    })
+}
+
+/// Take back a write-off made by mistake: the laptop returns to the damaged
+/// list with its report open again, and the loss is no longer counted.
+#[tauri::command]
+pub fn undo_write_off(state: State<'_, AppState>, id: i64) -> AppResult<()> {
+    undo_write_off_impl(&state, id)
+}
+
+pub fn undo_write_off_impl(state: &AppState, id: i64) -> AppResult<()> {
+    let session = state.current_session()?;
+    session.require(perm::DAMAGES_MANAGE)?;
+
+    with_db!(state, |conn| {
+        let tx = conn.transaction()?;
+        let changed = tx.execute(
+            "UPDATE laptop_units SET status = 'damaged', updated_at = ?1
+             WHERE status = 'written_off'
+               AND id = (SELECT unit_id FROM damages
+                         WHERE id = ?2 AND written_off_date IS NOT NULL)",
+            params![now_iso(), id],
+        )?;
+        if changed != 1 {
+            return Err(AppError::conflict("This laptop is not written off."));
+        }
+        tx.execute(
+            "UPDATE damages SET resolved = 0, action = 'repair', written_off_date = NULL,
+                estimated_loss_paisa = 0
+             WHERE id = ?1",
+            params![id],
+        )?;
+        tx.commit()?;
+        audit(conn, Some(&session), "damage.undo_write_off", "damage", Some(id), None);
         Ok(())
     })
 }

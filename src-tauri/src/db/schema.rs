@@ -2,19 +2,66 @@
 //!
 //! Each entry is applied in order and recorded via SQLite's `user_version`, so
 //! an existing shop database upgrades cleanly when you ship a new build.
-//! Never edit a migration that has shipped — append a new one instead.
+//! Never edit a migration that has shipped - append a new one instead.
 
 pub struct Migration {
     pub version: i32,
     pub sql: &'static str,
 }
 
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    sql: V1_INITIAL,
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        sql: V1_INITIAL,
+    },
+    Migration {
+        version: 2,
+        sql: V2_RETURN_COSTS,
+    },
+    Migration {
+        version: 3,
+        sql: V3_WRITE_OFFS,
+    },
+];
 
-pub const LATEST_VERSION: i32 = 1;
+pub const LATEST_VERSION: i32 = 3;
+
+/// The day a laptop was written off, which is the day its cost becomes a loss.
+/// Also opens a report for laptops that came back damaged, because without one
+/// they never appeared on the damages screen.
+const V3_WRITE_OFFS: &str = r#"
+ALTER TABLE damages ADD COLUMN written_off_date TEXT;
+UPDATE damages SET
+    written_off_date = reported_date,
+    action = 'write_off',
+    resolved = 1,
+    estimated_loss_paisa = CASE WHEN estimated_loss_paisa > 0 THEN estimated_loss_paisa
+        ELSE repair_cost_paisa + COALESCE((SELECT u.cost_paisa + u.extra_cost_paisa
+                                           FROM laptop_units u WHERE u.id = damages.unit_id), 0)
+        END
+WHERE id IN (SELECT max(d.id) FROM damages d JOIN laptop_units u ON u.id = d.unit_id
+             WHERE u.status = 'written_off' GROUP BY d.unit_id);
+INSERT INTO damages (unit_id, reported_date, damage_type, severity, description, action, created_at)
+SELECT u.id, substr(u.updated_at, 1, 10), 'Returned', 'minor',
+       'Came back damaged from a customer.', 'repair', u.updated_at
+FROM laptop_units u
+WHERE u.status = 'damaged'
+  AND NOT EXISTS (SELECT 1 FROM damages d WHERE d.unit_id = u.id AND d.resolved = 0);
+"#;
+
+/// What a return gives back besides the money: the sales tax inside the refund
+/// and the cost of the laptops, so profit can be worked out exactly.
+const V2_RETURN_COSTS: &str = r#"
+ALTER TABLE sale_returns ADD COLUMN tax_paisa  INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sale_returns ADD COLUMN cost_paisa INTEGER NOT NULL DEFAULT 0;
+UPDATE sale_returns SET
+    tax_paisa = COALESCE((SELECT sale_returns.refund_paisa * s.tax_paisa / s.total_paisa
+                          FROM sales s
+                          WHERE s.id = sale_returns.sale_id AND s.total_paisa > 0), 0),
+    cost_paisa = COALESCE((SELECT sum(si.cost_paisa)
+                           FROM return_items ri JOIN sale_items si ON si.id = ri.sale_item_id
+                           WHERE ri.return_id = sale_returns.id), 0);
+"#;
 
 const V1_INITIAL: &str = r#"
 -- ---------------------------------------------------------------------------
@@ -214,7 +261,7 @@ CREATE INDEX idx_price_changes_unit ON price_changes(unit_id);
 CREATE INDEX idx_price_changes_date ON price_changes(changed_at);
 
 -- ---------------------------------------------------------------------------
--- Sales. Customer name/phone are optional snapshots on the invoice only —
+-- Sales. Customer name/phone are optional snapshots on the invoice only -
 -- there is deliberately no customer table.
 -- ---------------------------------------------------------------------------
 CREATE TABLE sales (

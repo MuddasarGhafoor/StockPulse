@@ -37,8 +37,8 @@ pub fn verify_password(password: &str, stored_hash: &str) -> bool {
     }
 }
 
-/// Basic strength rules. Deliberately modest — shop staff need to be able to
-/// type these quickly at a counter — but enough to stop `1234`.
+/// Basic strength rules. Deliberately modest - shop staff need to be able to
+/// type these quickly at a counter - but enough to stop `1234`.
 pub fn validate_password_strength(password: &str) -> AppResult<()> {
     if password.chars().count() < 6 {
         return Err(AppError::validation(
@@ -88,6 +88,10 @@ fn fallback_key_path(data_dir: &Path) -> std::path::PathBuf {
 /// Some locked-down or domain-joined machines block it, so we fall back to a
 /// file next to the database rather than refusing to start.
 pub fn get_or_create_db_key(data_dir: &Path) -> AppResult<DbKey> {
+    // Two callers on a fresh install must not each invent a different key.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+
     if let Ok(entry) = keyring_entry() {
         match entry.get_password() {
             Ok(existing) if !existing.trim().is_empty() => return Ok(DbKey(existing)),
@@ -104,7 +108,7 @@ pub fn get_or_create_db_key(data_dir: &Path) -> AppResult<DbKey> {
         }
     }
 
-    // No key anywhere — this is a fresh install. Generate one.
+    // No key anywhere - this is a fresh install. Generate one.
     let mut bytes = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut bytes);
     let hex_key: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
@@ -123,7 +127,7 @@ pub fn get_or_create_db_key(data_dir: &Path) -> AppResult<DbKey> {
     Ok(DbKey(hex_key))
 }
 
-/// True when a key already exists — used to tell "fresh install" apart from
+/// True when a key already exists - used to tell "fresh install" apart from
 /// "key was lost", which would otherwise look identical (both fail to decrypt).
 pub fn db_key_exists(data_dir: &Path) -> bool {
     if let Ok(entry) = keyring_entry() {

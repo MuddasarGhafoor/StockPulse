@@ -1,7 +1,7 @@
 [package]
 name = "stockpulse"
 version = "2.0.0"
-description = "StockPulse — Laptop Store Management System"
+description = "StockPulse - Laptop Store Management System"
 authors = ["StockPulse"]
 edition = "2021"
 rust-version = "1.77"

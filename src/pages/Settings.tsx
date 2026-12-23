@@ -20,7 +20,7 @@ import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
 import type { ShopSettings } from "@/lib/types";
 import { formatBp, percentToBp } from "@/lib/money";
-import { cn, formatDateTime } from "@/lib/utils";
+import { cn, formatDateTime, todayISO } from "@/lib/utils";
 import { perm } from "@/lib/permissions";
 import {
   Badge,
@@ -527,7 +527,7 @@ function DataTab() {
     mutationFn: async (password: string) => {
       const path = await saveDialog({
         title: "Save StockPulse backup",
-        defaultPath: `stockpulse-backup-${new Date().toISOString().slice(0, 10)}.spbak`,
+        defaultPath: `stockpulse-backup-${todayISO()}.spbak`,
         filters: [{ name: "StockPulse backup", extensions: ["spbak", "db"] }],
       });
       if (!path) throw new ApiError({ code: "CANCELLED", message: "Backup cancelled." });
@@ -572,7 +572,7 @@ function DataTab() {
         <div className="space-y-3 p-4">
           <p className="rounded-lg bg-[var(--info-soft)] px-3 py-2 text-[12px] text-[var(--info)]">
             A backup is protected by its own password, which lets you restore it onto a different
-            computer. Store that password safely — without it the backup cannot be opened.
+            computer. Store that password safely - without it the backup cannot be opened.
           </p>
           <div className="flex gap-2">
             <Button
@@ -628,7 +628,7 @@ function DataTab() {
         destructive
         confirmLabel="Yes, clear everything"
         loading={wipe.isPending}
-        message="Every laptop, sale, return, expense and bill will be deleted. Your shop profile and user accounts stay. This cannot be undone — take a backup first."
+        message="Every laptop, sale, return, expense and bill will be deleted. Your shop profile and user accounts stay. This cannot be undone - take a backup first."
         onConfirm={() => wipe.mutate()}
       />
     </div>
@@ -716,15 +716,15 @@ function ActivityTab() {
       width: "170px",
       cell: (r) => formatDateTime(r.created_at),
     },
-    { key: "user", header: "Who", width: "140px", cell: (r) => r.username ?? "—" },
+    { key: "user", header: "Who", width: "140px", cell: (r) => r.username ?? "-" },
     {
       key: "action",
       header: "Action",
       width: "180px",
       cell: (r) => <span className="font-mono text-[12px]">{r.action}</span>,
     },
-    { key: "entity", header: "On", width: "120px", cell: (r) => r.entity_type ?? "—" },
-    { key: "details", header: "Details", cell: (r) => r.details ?? "—" },
+    { key: "entity", header: "On", width: "120px", cell: (r) => r.entity_type ?? "-" },
+    { key: "details", header: "Details", cell: (r) => r.details ?? "-" },
   ];
 
   return (

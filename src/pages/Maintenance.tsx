@@ -59,7 +59,7 @@ export default function MaintenancePage() {
     <div className="p-5">
       <PageHeader
         title="Shop maintenance"
-        description="Keep the premises and equipment in order — AC service, wiring, cleaning, repairs."
+        description="Keep the premises and equipment in order - AC service, wiring, cleaning, repairs."
         actions={
           <>
             <label className="flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-muted)]">

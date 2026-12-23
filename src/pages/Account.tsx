@@ -9,7 +9,7 @@ import { Button, Card, CardHeader, Field, Input, PageHeader } from "@/components
 import { ACCENTS, useSession, useTheme, type Accent, type ThemeMode } from "@/app/providers";
 
 export default function AccountPage() {
-  const { session } = useSession();
+  const { session, setSession } = useSession();
   const { mode, setMode, accent, setAccent } = useTheme();
 
   const [current, setCurrent] = React.useState("");
@@ -19,7 +19,8 @@ export default function AccountPage() {
 
   const change = useMutation({
     mutationFn: () => api.changePassword(current, next),
-    onSuccess: () => {
+    onSuccess: (updated) => {
+      setSession(updated);
       toast.success("Password changed.");
       setCurrent("");
       setNext("");

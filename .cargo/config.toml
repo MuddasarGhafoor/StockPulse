@@ -8,7 +8,7 @@
 # OPENSSL_LIB_DIR points at a staged directory rather than the OpenSSL install
 # because libsqlite3-sys emits a plain `libcrypto` link directive (it ignores
 # OPENSSL_STATIC), and ShiningLight's distribution uses that exact name for its
-# *import* library — linking it would make the exe depend on libcrypto-4-x64.dll.
+# *import* library - linking it would make the exe depend on libcrypto-4-x64.dll.
 # `pnpm setup:openssl` stages the static library under the expected name; it
 # runs automatically after `pnpm install`.
 #
@@ -22,5 +22,5 @@
 OPENSSL_DIR = "C:/Program Files/OpenSSL-Win64"
 OPENSSL_INCLUDE_DIR = "C:/Program Files/OpenSSL-Win64/include"
 OPENSSL_LIB_DIR = { value = "src-tauri/.openssl-static", relative = true }
-# Never fall back to building OpenSSL from source — that path needs a Windows Perl.
+# Never fall back to building OpenSSL from source - that path needs a Windows Perl.
 OPENSSL_NO_VENDOR = "1"

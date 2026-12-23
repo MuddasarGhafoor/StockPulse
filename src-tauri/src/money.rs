@@ -81,8 +81,43 @@ pub fn paisa_to_string(p: Paisa) -> String {
     format!("{}{}.{:02}", sign, abs / 100, abs % 100)
 }
 
+/// Split `total` across `weights` so the parts always add up to exactly
+/// `total`, however the division rounds. Used to spread a bill discount or a
+/// refund over the lines of an invoice.
+pub fn allocate(total: Paisa, weights: &[Paisa]) -> Vec<Paisa> {
+    let sum: i128 = weights.iter().map(|w| *w as i128).sum();
+    if sum <= 0 {
+        let mut parts = vec![0; weights.len()];
+        if let Some(first) = parts.first_mut() {
+            *first = total;
+        }
+        return parts;
+    }
+    let (mut seen, mut given) = (0i128, 0i128);
+    weights
+        .iter()
+        .map(|w| {
+            seen += *w as i128;
+            let upto = total as i128 * seen / sum;
+            let part = upto - given;
+            given = upto;
+            part as Paisa
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn allocation_never_loses_a_paisa() {
+        assert_eq!(super::allocate(100, &[1, 1, 1]), vec![33, 33, 34]);
+        assert_eq!(super::allocate(90, &[50, 50]), vec![45, 45]);
+        assert_eq!(super::allocate(7, &[0, 0]), vec![7, 0]);
+        assert!(super::allocate(7, &[]).is_empty());
+        let parts = super::allocate(171_999_99, &[95_000_00, 98_000_01, 3]);
+        assert_eq!(parts.iter().sum::<i64>(), 171_999_99);
+    }
+
     use super::*;
 
     #[test]
@@ -96,7 +131,7 @@ mod tests {
 
     #[test]
     fn percentage_is_exact() {
-        // 17.5% of 1,000.00 is exactly 175.00 — no float drift.
+        // 17.5% of 1,000.00 is exactly 175.00 - no float drift.
         assert_eq!(apply_bp(100_000, 1750), 17_500);
         // A 3-way split of 100.00 rounds half-up per line.
         assert_eq!(apply_bp(10_000, 3333), 3_333);

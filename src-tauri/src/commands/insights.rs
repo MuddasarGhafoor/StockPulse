@@ -2,12 +2,13 @@
 
 use rusqlite::params;
 use serde::Serialize;
+use std::collections::{BTreeMap, HashMap};
 use tauri::State;
 
 use super::{like_pattern, push_notification, setup::ensure_db_open};
 use crate::db::today_iso;
 use crate::error::{AppError, AppResult};
-use crate::money::Paisa;
+use crate::money::{allocate, Paisa};
 use crate::state::{perm, AppState};
 use crate::with_db;
 
@@ -63,7 +64,11 @@ pub struct Dashboard {
 
 #[tauri::command]
 pub fn dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
-    ensure_db_open(&state)?;
+    dashboard_impl(&state)
+}
+
+pub fn dashboard_impl(state: &AppState) -> AppResult<Dashboard> {
+    ensure_db_open(state)?;
     let session = state.current_session()?;
     let show_money = session.can(perm::REPORTS_PROFIT);
     let show_cost = session.can(perm::COST_VIEW);
@@ -87,6 +92,10 @@ pub fn dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
 
+        // Returned laptops undo the profit made on them, in the month they
+        // come back.
+        let month_profit = month_profit + returns_effect(conn, &month_start, "9999-12-31")?;
+
         let month_expenses: Paisa = conn.query_row(
             "SELECT COALESCE(sum(amount_paisa), 0) FROM expenses WHERE expense_date >= ?1",
             params![month_start],
@@ -103,7 +112,7 @@ pub fn dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
 
         let sold_this_month: i64 = conn.query_row(
             "SELECT count(*) FROM sale_items si JOIN sales s ON s.id = si.sale_id
-             WHERE s.sale_date >= ?1 AND s.status <> 'voided'",
+             WHERE s.sale_date >= ?1 AND s.status <> 'voided' AND si.is_returned = 0",
             params![month_start],
             |r| r.get(0),
         )?;
@@ -116,13 +125,13 @@ pub fn dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
         let dead_stock_count: i64 = conn.query_row(
             "SELECT count(*) FROM laptop_units
              WHERE status = 'in_stock'
-               AND julianday('now') - julianday(created_at) >= ?1",
+               AND julianday(date('now', 'localtime')) - julianday(date(created_at)) >= ?1",
             params![aging_days],
             |r| r.get(0),
         )?;
 
         let damaged_count: i64 = conn.query_row(
-            "SELECT count(*) FROM laptop_units WHERE status IN ('damaged','written_off')",
+            "SELECT count(*) FROM laptop_units WHERE status = 'damaged'",
             [],
             |r| r.get(0),
         )?;
@@ -150,7 +159,7 @@ pub fn dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
         let mut trend_stmt = conn.prepare(
             "SELECT sale_date, COALESCE(sum(total_paisa), 0), count(*)
              FROM sales
-             WHERE sale_date >= date('now', '-13 days') AND status <> 'voided'
+             WHERE sale_date >= date('now', 'localtime', '-13 days') AND status <> 'voided'
              GROUP BY sale_date",
         )?;
         let found: std::collections::HashMap<String, (Paisa, i64)> = trend_stmt
@@ -162,7 +171,7 @@ pub fn dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
         let mut sales_trend = Vec::with_capacity(14);
         for offset in (0..14).rev() {
             let date: String = conn.query_row(
-                "SELECT date('now', '-' || ?1 || ' days')",
+                "SELECT date('now', 'localtime', '-' || ?1 || ' days')",
                 params![offset],
                 |r| r.get(0),
             )?;
@@ -180,7 +189,7 @@ pub fn dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
              JOIN sales s ON s.id = si.sale_id
              JOIN laptop_units u ON u.id = si.unit_id
              JOIN brands b ON b.id = u.brand_id
-             WHERE s.sale_date >= ?1 AND s.status <> 'voided'
+             WHERE s.sale_date >= ?1 AND s.status <> 'voided' AND si.is_returned = 0
              GROUP BY b.name
              ORDER BY 3 DESC
              LIMIT 6",
@@ -242,7 +251,18 @@ pub fn dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
 // Reports
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Serialize)]
+/// How returns in a period change profit: the refund goes out, while the tax
+/// inside it and the cost of the laptops come back. Usually negative.
+fn returns_effect(conn: &rusqlite::Connection, from: &str, to: &str) -> AppResult<Paisa> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(sum(tax_paisa + cost_paisa - refund_paisa), 0)
+         FROM sale_returns WHERE return_date BETWEEN ?1 AND ?2",
+        params![from, to],
+        |r| r.get(0),
+    )?)
+}
+
+#[derive(Debug, Default, Serialize)]
 pub struct PeriodRow {
     pub period: String,
     pub count: i64,
@@ -250,6 +270,8 @@ pub struct PeriodRow {
     pub discount_paisa: Paisa,
     pub tax_paisa: Paisa,
     pub total_paisa: Paisa,
+    /// Money given back in this period, whenever the sale was made.
+    pub refunds_paisa: Paisa,
     pub profit_paisa: Option<Paisa>,
 }
 
@@ -257,15 +279,17 @@ pub struct PeriodRow {
 pub struct SalesReport {
     pub rows: Vec<PeriodRow>,
     pub total_paisa: Paisa,
+    pub refunds_paisa: Paisa,
     pub count: i64,
     pub by_payment_method: Vec<(String, i64, Paisa)>,
 }
 
-fn period_expr(group_by: &str) -> &'static str {
+/// How many characters of an ISO date name the period.
+fn period_length(group_by: &str) -> usize {
     match group_by {
-        "month" => "substr(s.sale_date, 1, 7)",
-        "year" => "substr(s.sale_date, 1, 4)",
-        _ => "s.sale_date",
+        "month" => 7,
+        "year" => 4,
+        _ => 10,
     }
 }
 
@@ -276,15 +300,24 @@ pub fn sales_report(
     to_date: String,
     group_by: Option<String>,
 ) -> AppResult<SalesReport> {
-    ensure_db_open(&state)?;
+    sales_report_impl(&state, from_date, to_date, group_by)
+}
+
+pub fn sales_report_impl(
+    state: &AppState,
+    from_date: String,
+    to_date: String,
+    group_by: Option<String>,
+) -> AppResult<SalesReport> {
+    ensure_db_open(state)?;
     let session = state.current_session()?;
     session.require(perm::REPORTS_VIEW)?;
     let show_profit = session.can(perm::REPORTS_PROFIT);
-    let period = period_expr(group_by.as_deref().unwrap_or("day"));
+    let length = period_length(group_by.as_deref().unwrap_or("day"));
 
     with_db!(state, |conn| {
         let mut stmt = conn.prepare(&format!(
-            "SELECT {period} AS period, count(*),
+            "SELECT substr(s.sale_date, 1, {length}) AS period, count(*),
                     COALESCE(sum(s.subtotal_paisa), 0), COALESCE(sum(s.discount_paisa), 0),
                     COALESCE(sum(s.tax_paisa), 0), COALESCE(sum(s.total_paisa), 0),
                     COALESCE(sum(s.total_paisa - s.tax_paisa - s.cost_total_paisa), 0)
@@ -292,19 +325,47 @@ pub fn sales_report(
              WHERE s.sale_date BETWEEN ?1 AND ?2 AND s.status <> 'voided'
              GROUP BY period ORDER BY period"
         ))?;
-        let rows = stmt
+        let mut periods: BTreeMap<String, PeriodRow> = stmt
             .query_map(params![from_date, to_date], |r| {
-                Ok(PeriodRow {
-                    period: r.get(0)?,
-                    count: r.get(1)?,
-                    subtotal_paisa: r.get(2)?,
-                    discount_paisa: r.get(3)?,
-                    tax_paisa: r.get(4)?,
-                    total_paisa: r.get(5)?,
-                    profit_paisa: if show_profit { Some(r.get(6)?) } else { None },
-                })
+                let period: String = r.get(0)?;
+                Ok((
+                    period.clone(),
+                    PeriodRow {
+                        period,
+                        count: r.get(1)?,
+                        subtotal_paisa: r.get(2)?,
+                        discount_paisa: r.get(3)?,
+                        tax_paisa: r.get(4)?,
+                        total_paisa: r.get(5)?,
+                        refunds_paisa: 0,
+                        profit_paisa: if show_profit { Some(r.get(6)?) } else { None },
+                    },
+                ))
             })?
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<_, _>>()?;
+
+        let mut return_stmt = conn.prepare(&format!(
+            "SELECT substr(return_date, 1, {length}) AS period, sum(refund_paisa),
+                    sum(tax_paisa + cost_paisa - refund_paisa)
+             FROM sale_returns WHERE return_date BETWEEN ?1 AND ?2 GROUP BY period"
+        ))?;
+        let returns: Vec<(String, Paisa, Paisa)> = return_stmt
+            .query_map(params![from_date, to_date], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        let mut refunds_paisa = 0;
+        for (period, refunded, effect) in returns {
+            let row = periods.entry(period.clone()).or_insert_with(|| PeriodRow {
+                period,
+                profit_paisa: show_profit.then_some(0),
+                ..Default::default()
+            });
+            row.refunds_paisa += refunded;
+            row.profit_paisa = row.profit_paisa.map(|p| p + effect);
+            refunds_paisa += refunded;
+        }
+        let rows: Vec<PeriodRow> = periods.into_values().collect();
 
         let (count, total_paisa): (i64, Paisa) = conn.query_row(
             "SELECT count(*), COALESCE(sum(total_paisa), 0) FROM sales
@@ -327,6 +388,7 @@ pub fn sales_report(
         Ok(SalesReport {
             rows,
             total_paisa,
+            refunds_paisa,
             count,
             by_payment_method,
         })
@@ -351,7 +413,17 @@ pub fn profit_report(
     to_date: String,
     group_by: Option<String>,
 ) -> AppResult<Vec<ProfitRow>> {
-    ensure_db_open(&state)?;
+    profit_report_impl(&state, from_date, to_date, group_by)
+}
+
+/// Profit on the laptops sold in a period that the customers kept.
+pub fn profit_report_impl(
+    state: &AppState,
+    from_date: String,
+    to_date: String,
+    group_by: Option<String>,
+) -> AppResult<Vec<ProfitRow>> {
+    ensure_db_open(state)?;
     state.current_session()?.require(perm::REPORTS_PROFIT)?;
 
     // Only whitelisted groupings reach SQL.
@@ -364,58 +436,104 @@ pub fn profit_report(
 
     with_db!(state, |conn| {
         let mut stmt = conn.prepare(&format!(
-            "SELECT {label} AS label, count(*),
-                    COALESCE(sum(si.line_total_paisa), 0),
-                    COALESCE(sum(si.cost_paisa), 0)
+            "SELECT s.id, s.discount_paisa, {label}, si.line_total_paisa, si.cost_paisa,
+                    si.is_returned
              FROM sale_items si
              JOIN sales s ON s.id = si.sale_id
              JOIN laptop_units u ON u.id = si.unit_id
              JOIN brands b ON b.id = u.brand_id
              LEFT JOIN users us ON us.id = s.sold_by
-             WHERE s.sale_date BETWEEN ?1 AND ?2 AND s.status <> 'voided' AND si.is_returned = 0
-             GROUP BY label ORDER BY 3 DESC"
+             WHERE s.sale_date BETWEEN ?1 AND ?2 AND s.status <> 'voided'
+             ORDER BY s.id, si.id"
         ))?;
-        let rows = stmt
+        struct Line {
+            sale_id: i64,
+            bill_discount: Paisa,
+            label: String,
+            amount: Paisa,
+            cost: Paisa,
+            returned: bool,
+        }
+        let lines: Vec<Line> = stmt
             .query_map(params![from_date, to_date], |r| {
-                let revenue: Paisa = r.get(2)?;
-                let cost: Paisa = r.get(3)?;
+                Ok(Line {
+                    sale_id: r.get(0)?,
+                    bill_discount: r.get(1)?,
+                    label: r.get(2)?,
+                    amount: r.get(3)?,
+                    cost: r.get(4)?,
+                    returned: r.get::<_, i64>(5)? != 0,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+
+        // (units, revenue, cost) per label. The bill discount belongs to every
+        // laptop on the invoice, so each line carries its share of it.
+        let mut totals: HashMap<String, (i64, Paisa, Paisa)> = HashMap::new();
+        for sale in lines.chunk_by(|a, b| a.sale_id == b.sale_id) {
+            let weights: Vec<Paisa> = sale.iter().map(|l| l.amount).collect();
+            let discounts = allocate(sale[0].bill_discount, &weights);
+            for (line, discount) in sale.iter().zip(discounts) {
+                if line.returned {
+                    continue;
+                }
+                let entry = totals.entry(line.label.clone()).or_default();
+                entry.0 += 1;
+                entry.1 += line.amount - discount;
+                entry.2 += line.cost;
+            }
+        }
+
+        let mut rows: Vec<ProfitRow> = totals
+            .into_iter()
+            .map(|(label, (units_sold, revenue, cost))| {
                 let profit = revenue - cost;
-                let margin_bp = if revenue > 0 {
-                    ((profit as i128 * 10_000) / revenue as i128) as i64
-                } else {
-                    0
-                };
-                Ok(ProfitRow {
-                    label: r.get(0)?,
-                    units_sold: r.get(1)?,
+                ProfitRow {
+                    label,
+                    units_sold,
                     revenue_paisa: revenue,
                     cost_paisa: cost,
                     profit_paisa: profit,
-                    margin_bp,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+                    margin_bp: if revenue > 0 {
+                        (profit as i128 * 10_000 / revenue as i128) as i64
+                    } else {
+                        0
+                    },
+                }
+            })
+            .collect();
+        rows.sort_by(|a, b| {
+            b.revenue_paisa
+                .cmp(&a.revenue_paisa)
+                .then_with(|| a.label.cmp(&b.label))
+        });
         Ok(rows)
     })
 }
 
 #[derive(Debug, Serialize)]
 pub struct InventoryReport {
-    pub by_brand: Vec<(String, i64, Paisa, Paisa)>,
+    /// Brand, laptops, cost, retail value. Costs need `cost.view`.
+    pub by_brand: Vec<(String, i64, Option<Paisa>, Paisa)>,
     pub by_condition: Vec<(String, i64, Paisa)>,
     pub by_status: Vec<(String, i64)>,
     /// Stock split into age buckets, to expose money sitting on the shelf.
     pub aging: Vec<(String, i64, Paisa)>,
     pub total_units: i64,
-    pub total_cost_paisa: Paisa,
+    pub total_cost_paisa: Option<Paisa>,
     pub total_retail_paisa: Paisa,
 }
 
 #[tauri::command]
 pub fn inventory_report(state: State<'_, AppState>) -> AppResult<InventoryReport> {
-    ensure_db_open(&state)?;
+    inventory_report_impl(&state)
+}
+
+pub fn inventory_report_impl(state: &AppState) -> AppResult<InventoryReport> {
+    ensure_db_open(state)?;
     let session = state.current_session()?;
     session.require(perm::REPORTS_VIEW)?;
+    let show_cost = session.can(perm::COST_VIEW);
 
     with_db!(state, |conn| {
         let mut brand_stmt = conn.prepare(
@@ -426,7 +544,10 @@ pub fn inventory_report(state: State<'_, AppState>) -> AppResult<InventoryReport
              GROUP BY b.name ORDER BY 2 DESC",
         )?;
         let by_brand = brand_stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .query_map([], |r| {
+                let cost = if show_cost { Some(r.get(2)?) } else { None };
+                Ok((r.get(0)?, r.get(1)?, cost, r.get(3)?))
+            })?
             .collect::<Result<Vec<_>, _>>()?;
 
         let mut cond_stmt = conn.prepare(
@@ -447,14 +568,14 @@ pub fn inventory_report(state: State<'_, AppState>) -> AppResult<InventoryReport
 
         let mut aging_stmt = conn.prepare(
             "SELECT CASE
-                        WHEN age < 30  THEN '0-30 days'
-                        WHEN age < 60  THEN '31-60 days'
-                        WHEN age < 90  THEN '61-90 days'
-                        WHEN age < 180 THEN '91-180 days'
+                        WHEN age <= 30  THEN '0-30 days'
+                        WHEN age <= 60  THEN '31-60 days'
+                        WHEN age <= 90  THEN '61-90 days'
+                        WHEN age <= 180 THEN '91-180 days'
                         ELSE 'Over 180 days'
                     END AS bucket,
                     count(*), COALESCE(sum(price_paisa), 0)
-             FROM (SELECT julianday('now') - julianday(created_at) AS age, price_paisa
+             FROM (SELECT julianday(date('now', 'localtime')) - julianday(date(created_at)) AS age, price_paisa
                    FROM laptop_units WHERE status = 'in_stock')
              GROUP BY bucket
              ORDER BY min(age)",
@@ -478,7 +599,7 @@ pub fn inventory_report(state: State<'_, AppState>) -> AppResult<InventoryReport
             by_status,
             aging,
             total_units,
-            total_cost_paisa,
+            total_cost_paisa: show_cost.then_some(total_cost_paisa),
             total_retail_paisa,
         })
     })
@@ -537,13 +658,19 @@ pub fn expense_report(
     })
 }
 
+/// Gross profit = revenue - refunds - cost of goods.
+/// Net profit = gross profit - expenses - written-off stock.
 #[derive(Debug, Serialize)]
 pub struct ProfitAndLoss {
+    /// Sales before returns, without tax.
     pub revenue_paisa: Paisa,
+    /// Tax still owed after refunds.
     pub tax_collected_paisa: Paisa,
+    /// Money given back, without the tax inside it.
+    pub refunds_paisa: Paisa,
+    /// Cost of what was sold, less the cost of what came back.
     pub cogs_paisa: Paisa,
     pub gross_profit_paisa: Paisa,
-    pub refunds_paisa: Paisa,
     pub expenses_paisa: Paisa,
     pub expenses_by_category: Vec<(String, Paisa)>,
     pub damage_losses_paisa: Paisa,
@@ -558,7 +685,15 @@ pub fn profit_and_loss(
     from_date: String,
     to_date: String,
 ) -> AppResult<ProfitAndLoss> {
-    ensure_db_open(&state)?;
+    profit_and_loss_impl(&state, from_date, to_date)
+}
+
+pub fn profit_and_loss_impl(
+    state: &AppState,
+    from_date: String,
+    to_date: String,
+) -> AppResult<ProfitAndLoss> {
+    ensure_db_open(state)?;
     state.current_session()?.require(perm::REPORTS_PROFIT)?;
 
     with_db!(state, |conn| {
@@ -570,11 +705,12 @@ pub fn profit_and_loss(
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
 
-        let refunds: Paisa = conn.query_row(
-            "SELECT COALESCE(sum(refund_paisa), 0) FROM sale_returns
-             WHERE return_date BETWEEN ?1 AND ?2",
+        let (refunded, refunded_tax, returned_cost): (Paisa, Paisa, Paisa) = conn.query_row(
+            "SELECT COALESCE(sum(refund_paisa), 0), COALESCE(sum(tax_paisa), 0),
+                    COALESCE(sum(cost_paisa), 0)
+             FROM sale_returns WHERE return_date BETWEEN ?1 AND ?2",
             params![from_date, to_date],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
 
         let expenses: Paisa = conn.query_row(
@@ -598,18 +734,20 @@ pub fn profit_and_loss(
         let damage_losses: Paisa = conn.query_row(
             "SELECT COALESCE(sum(d.estimated_loss_paisa), 0)
              FROM damages d
-             WHERE d.reported_date BETWEEN ?1 AND ?2 AND d.action = 'write_off'",
+             WHERE d.written_off_date BETWEEN ?1 AND ?2",
             params![from_date, to_date],
             |r| r.get(0),
         )?;
 
         let revenue = gross_revenue - tax_collected;
-        let gross_profit = revenue - cogs;
-        let net_profit = gross_profit - refunds - expenses - damage_losses;
+        let refunds = refunded - refunded_tax;
+        let cogs = cogs - returned_cost;
+        let gross_profit = revenue - refunds - cogs;
+        let net_profit = gross_profit - expenses - damage_losses;
 
         Ok(ProfitAndLoss {
             revenue_paisa: revenue,
-            tax_collected_paisa: tax_collected,
+            tax_collected_paisa: tax_collected - refunded_tax,
             cogs_paisa: cogs,
             gross_profit_paisa: gross_profit,
             refunds_paisa: refunds,
@@ -676,7 +814,7 @@ pub fn list_notifications(
     })
 }
 
-/// Re-evaluate the alert rules. Safe to call often — `dedupe_key` keeps each
+/// Re-evaluate the alert rules. Safe to call often - `dedupe_key` keeps each
 /// distinct alert to one row per day.
 #[tauri::command]
 pub fn refresh_notifications(state: State<'_, AppState>) -> AppResult<i64> {
@@ -715,7 +853,7 @@ pub fn refresh_notifications(state: State<'_, AppState>) -> AppResult<i64> {
         // 2. Overdue bills
         let mut bill_stmt = conn.prepare(
             "SELECT id, title, due_date, amount_paisa - paid_paisa
-             FROM bills WHERE status <> 'paid' AND due_date <= date('now', '+3 days')",
+             FROM bills WHERE status <> 'paid' AND due_date <= date('now', 'localtime', '+3 days')",
         )?;
         let due_bills: Vec<(i64, String, String, Paisa)> = bill_stmt
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
@@ -744,7 +882,7 @@ pub fn refresh_notifications(state: State<'_, AppState>) -> AppResult<i64> {
         // 3. Stock sitting too long
         let dead: i64 = conn.query_row(
             "SELECT count(*) FROM laptop_units
-             WHERE status = 'in_stock' AND julianday('now') - julianday(created_at) >= ?1",
+             WHERE status = 'in_stock' AND julianday(date('now', 'localtime')) - julianday(date(created_at)) >= ?1",
             params![aging_days],
             |r| r.get(0),
         )?;
@@ -766,7 +904,7 @@ pub fn refresh_notifications(state: State<'_, AppState>) -> AppResult<i64> {
         // 4. Maintenance overdue
         let overdue_tasks: i64 = conn.query_row(
             "SELECT count(*) FROM maintenance_tasks
-             WHERE status = 'pending' AND due_date IS NOT NULL AND due_date < date('now')",
+             WHERE status = 'pending' AND due_date IS NOT NULL AND due_date < date('now', 'localtime')",
             [],
             |r| r.get(0),
         )?;
@@ -869,7 +1007,7 @@ pub fn global_search(state: State<'_, AppState>, term: String) -> AppResult<Vec<
                 Ok(SearchHit {
                     kind: "laptop".into(),
                     id: r.get(0)?,
-                    title: format!("{sku} — {title}"),
+                    title: format!("{sku} - {title}"),
                     subtitle: serial.map(|s| format!("Serial {s}")),
                     badge: Some(r.get::<_, String>(4)?),
                 })
@@ -895,7 +1033,7 @@ pub fn global_search(state: State<'_, AppState>, term: String) -> AppResult<Vec<
                 id: r.get(0)?,
                 title: format!("Invoice {invoice}"),
                 subtitle: Some(match customer {
-                    Some(name) => format!("{date} — {name}"),
+                    Some(name) => format!("{date} - {name}"),
                     None => date,
                 }),
                 badge: None,

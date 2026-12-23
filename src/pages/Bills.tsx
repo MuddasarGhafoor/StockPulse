@@ -276,7 +276,7 @@ function BillDialog({ bill, onClose }: { bill: BillRow | null; onClose: () => vo
     title: bill?.title ?? "",
     bill_type: bill?.bill_type ?? "Rent",
     provider: bill?.provider ?? "",
-    period: bill?.period ?? new Date().toISOString().slice(0, 7),
+    period: bill?.period ?? todayISO().slice(0, 7),
     due_date: bill?.due_date ?? todayISO(),
     amount_paisa: bill?.amount_paisa ?? 0,
     is_recurring: bill?.is_recurring ?? false,
@@ -328,7 +328,7 @@ function BillDialog({ bill, onClose }: { bill: BillRow | null; onClose: () => vo
             autoFocus
             value={form.title}
             onChange={(e) => setForm({ ...form, title: e.target.value })}
-            placeholder="e.g. Shop rent — August"
+            placeholder="e.g. Shop rent - August"
           />
         </Field>
         <Field label="Type">
